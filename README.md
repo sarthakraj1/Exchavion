@@ -3,20 +3,22 @@
 Exchavion is a Java project for exploring how stock exchanges match orders
 and how trading strategies perform with virtual money.
 
-**Current status:** The console application prints a welcome message to
-verify the Java setup. It does not process orders, connect to a market
-data feed, or place real trades.
+**Current status:** The console application verifies the Java setup, and
+the order model represents market and limit orders with lifecycle tracking.
+Order matching, market data integration, and simulated trade execution are
+planned. Exchavion does not place real trades.
 
 ## Run locally
 
-Use a Java Development Kit (JDK) with `javac` and `java` on your PATH.
-Tested with Oracle JDK 27 on Windows.
+Install a Java Development Kit (JDK) 21 or later and Apache Maven 3.9 or
+later. Ensure `java` and `mvn` are on your PATH.
+Tested with Oracle JDK 27 and Maven 3.9.16 on Windows, targeting Java 21.
 
 From the project root (the folder containing this README), run:
 
 ```sh
-javac -d out src/Exchavion.java
-java -cp out Exchavion
+mvn compile
+java -cp target/classes com.exchavion.Exchavion
 ```
 
 Expected output:
@@ -25,7 +27,16 @@ Expected output:
 Welcome to Exchavion!
 ```
 
-The compiler writes generated files to `out/`, which Git ignores.
+Maven writes generated files to `target/`, which Git ignores.
+
+## Run tests
+
+```sh
+mvn test
+```
+
+The JUnit tests cover order creation, partial and full execution,
+cancellation, and rejection of invalid inputs and state transitions.
 
 ## Roadmap
 
