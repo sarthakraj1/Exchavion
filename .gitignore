@@ -1,0 +1,18 @@
+# Compiled Java files and build output
+*.class
+/bin/
+/out/
+/target/
+/build/
+/.gradle/
+
+# Local editor settings
+/.vscode/
+/.idea/
+*.iml
+
+# Local configuration and private notes
+.env
+.env.*
+!.env.example
+/.local/
