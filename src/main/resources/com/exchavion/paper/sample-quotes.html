@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sample Quotes · Exchavion</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/sample-quotes.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell brand-row">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">E</span> Exchavion</div>
+      <nav class="market-nav" aria-label="Dashboard mode">
+        <a href="/">Paper trading</a>
+        <a href="/sample-quotes" aria-current="page">Sample quotes</a>
+        <a href="/market">NSE &amp; BSE</a>
+      </nav>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="page-heading"><h1>Sample Quotes</h1></div>
+    <dl class="balances sample-balances">
+      <div><dt>Virtual cash</dt><dd id="sample-cash">%1$s</dd></div>
+      <div><dt>Reserved cash</dt><dd id="sample-reserved">%2$s</dd></div>
+      <div class="available"><dt>Available to spend</dt><dd id="sample-available">%3$s</dd></div>
+      <div><dt>ABC shares held</dt><dd id="sample-holdings">%4$s</dd></div>
+    </dl>
+    %5$s
+    <div class="sample-grid">
+      <section class="panel" aria-labelledby="sample-book-heading">
+        <div class="panel-heading"><h2 id="sample-book-heading">Current quote</h2><span class="symbol">ABC</span></div>
+        <p class="sample-help sample-quote-status" id="sample-quote-status" data-status="%22$s" data-remaining-ms="%20$s">%21$s</p>
+        <form action="/sample-quotes/state" method="post" class="sample-controls">
+          <input type="hidden" name="token" value="%7$s">
+          <button class="cancel" name="action" value="%23$s">%24$s</button>
+          <button class="cancel" name="action" value="%25$s">%26$s</button>
+        </form>
+        <table>
+          <thead><tr><th scope="col">Side</th><th scope="col">Price</th><th scope="col">Shares left</th></tr></thead>
+          <tbody>%6$s</tbody>
+        </table>
+        <form action="/sample-quotes/publish" method="post" class="ticket-form">
+          <input type="hidden" name="token" value="%7$s">
+          <div class="fields">
+            <label>Bid price (₹)<input name="bidPrice" type="text" inputmode="decimal" maxlength="15" value="%8$s"></label>
+            <label>Bid shares<input name="bidShares" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="%9$s" required></label>
+            <label>Ask price (₹)<input name="askPrice" type="text" inputmode="decimal" maxlength="15" value="%10$s"></label>
+            <label>Ask shares<input name="askShares" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="%11$s" required></label>
+          </div>
+          <p class="sample-help">Quotes expire after 60 seconds. Publish a new quote to fill eligible orders. Use 0 shares to remove a side.</p>
+          <button class="cancel">Publish sample quote</button>
+        </form>
+      </section>
+      <section class="panel" aria-labelledby="sample-ticket-heading">
+        <div class="panel-heading"><h2 id="sample-ticket-heading">Order ticket</h2><span class="symbol">ABC</span></div>
+        <form action="/sample-quotes/orders" method="post" class="ticket-form">
+          <input type="hidden" name="token" value="%7$s">
+          <fieldset class="segments">
+            <legend>Side</legend>
+            <label><input type="radio" name="side" value="BUY"%12$s><span>Buy</span></label>
+            <label><input type="radio" name="side" value="SELL"%13$s><span>Sell</span></label>
+          </fieldset>
+          <fieldset class="segments">
+            <legend>Order type</legend>
+            <label><input type="radio" name="type" value="LIMIT"%14$s><span>Limit</span></label>
+            <label><input type="radio" name="type" value="MARKET"%15$s><span>Market</span></label>
+          </fieldset>
+          <div class="fields">
+            <label>Shares<input name="quantity" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="%16$s" required></label>
+            <label class="limit-field">Limit price (₹)<input name="price" type="text" inputmode="decimal" maxlength="15" value="%17$s"></label>
+          </div>
+          <button class="submit">Submit paper order</button>
+        </form>
+      </section>
+    </div>
+    <div class="sample-grid">
+      <section class="panel" aria-labelledby="sample-orders-heading">
+        <div class="panel-heading"><h2 id="sample-orders-heading">Open orders</h2></div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Order</th><th scope="col">Side</th><th scope="col">Limit</th><th scope="col">Remaining</th><th scope="col">Action</th></tr></thead>
+            <tbody>%18$s</tbody>
+          </table>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="sample-fills-heading">
+        <div class="panel-heading"><h2 id="sample-fills-heading">Trade history</h2></div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Order</th><th scope="col">Side</th><th scope="col">Fill price</th><th scope="col">Shares</th></tr></thead>
+            <tbody>%19$s</tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+    <footer>Sample prices and virtual funds. This session resets when the app restarts.</footer>
+  </main>
+</body>
+</html>

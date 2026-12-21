@@ -118,6 +118,40 @@ participating trader, including fills between two orders from the same trader.
 An order that fails the cash or share check raises `IllegalStateException`
 before entering the book. These checks and settlement run on one thread.
 
+### Test fills against sample quotes
+
+`QuotedPaperTrading` simulates one trader's orders against supplied bid and
+ask snapshots. A buy fills at the ask and a sell at the bid, up to the quote's
+available size. An unfilled market remainder is cancelled. A limit remainder
+stays open and reserves cash or shares. A fresh, newer quote fills eligible
+resting limits by price, then submission order. Repeated or older snapshots
+cannot restore consumed size. Quotes expire 60 seconds after their timestamp.
+An expired or missing quote blocks market orders while limit orders can wait
+for a fresh quote.
+
+For example, with a **₹100 ask for 6 shares**, a market buy for **10** fills
+**6 at ₹100** and cancels **4**. A limit buy for **10 at ₹100** leaves **4**
+open after the same fill. A later ask of **₹99 for 4 shares** fills that
+remainder at **₹99**.
+
+Start the dashboard and open **Sample quotes** in the top navigation. The
+session starts with ₹25,000 of virtual cash, 20 ABC shares, and an ask of
+₹100 for 6 shares. To try both examples, publish the initial quote again
+after the market order. After placing the limit order, publish a bid of
+₹98 and an ask of ₹99 for 4 shares. Check **Open orders** and **Trade
+history** as the limit remainder fills. This session has its own balances
+and fills and needs no market-data credentials.
+
+To try expiration, wait for **Stale** beside the current quote and submit
+a market order. The page should reject it. Submit a limit order at the ask
+and check that it waits under **Open orders**. Click **Publish sample quote**
+to publish a fresh snapshot and let the waiting order fill.
+
+To test an outage while the quote is still fresh, click **Disconnect feed**
+or **Close market**. Market orders are rejected immediately and limit orders
+can wait with their cash or shares reserved. Use **Reconnect feed** and
+**Open market** as needed, then publish a new quote before fills can resume.
+
 ### Settle fills directly
 
 Create a `PaperLedger` with an opening `PaperAccount` for each trader ID.

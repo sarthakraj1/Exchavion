@@ -1,16 +1,22 @@
 package com.exchavion.paper;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class PaperDashboardTest {
+    private static final Pattern TOKEN_FIELD = Pattern.compile("name=\"token\" value=\"([^\"]+)\"");
+
     @Test
     void servesTheDashboardAndUpdatesItAfterOrdersFillOrCancel() throws Exception {
         var server = PaperDashboard.start(0);
@@ -32,9 +38,7 @@ class PaperDashboardTest {
             assertEquals(200, marketPage.statusCode());
             assertTrue(marketPage.body().contains("data-market-configured=\"false\""));
             assertEquals(503, get(client, base + "/market/quote").statusCode());
-            var tokenField = Pattern.compile("name=\"token\" value=\"([^\"]+)\"").matcher(initial.body());
-            assertTrue(tokenField.find());
-            String token = tokenField.group(1);
+            String token = token(initial.body());
 
             String ticket = "token=" + token + "&symbol=ABC&view=ABC&side=BUY&type=LIMIT";
             var rejected = post(client, base + "/orders", ticket + "&quantity=1000&price=101.50");
@@ -75,6 +79,150 @@ class PaperDashboardTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void sampleQuotesDriveMarketAndLimitOrdersThroughTheDashboard() throws Exception {
+        var server = PaperDashboard.start(0);
+        try (var client = HttpClient.newHttpClient()) {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            String path = base + "/sample-quotes";
+            var initial = get(client, path);
+            assertEquals(200, initial.statusCode());
+            assertTrue(initial.body().contains("id=\"sample-holdings\">20"));
+            assertTrue(initial.body().contains("<th scope=\"row\">Ask</th><td>₹100.00</td><td>6</td>"));
+            String auth = "token=" + token(initial.body());
+            String buy = auth + "&side=BUY&quantity=10";
+
+            String afterMarket = submitAndRead(client, base, "/sample-quotes/orders", buy + "&type=MARKET");
+            assertTrue(afterMarket.contains("Filled 6 shares. The remaining 4 were cancelled."));
+            assertTrue(afterMarket.contains("id=\"sample-holdings\">26"));
+            assertTrue(afterMarket.contains("No open orders"));
+            assertTrue(afterMarket.contains("<th scope=\"row\">Ask</th><td>₹100.00</td><td>0</td>"));
+
+            var crossed = post(client, path + "/publish", auth + "&bidPrice=101&bidShares=6&askPrice=100&askShares=6");
+            assertEquals(422, crossed.statusCode());
+            assertTrue(crossed.body().contains("Quote bid cannot exceed its ask"));
+            assertTrue(crossed.body().contains("<th scope=\"row\">Ask</th><td>₹100.00</td><td>0</td>"));
+
+            submitAndRead(client, base, "/sample-quotes/publish", auth + "&bidPrice=99&bidShares=6&askPrice=100&askShares=6");
+            String afterLimit = submitAndRead(client, base, "/sample-quotes/orders", buy + "&type=LIMIT&price=100");
+            assertTrue(afterLimit.contains("Filled 6 shares. 4 are still open."));
+            assertTrue(afterLimit.contains("id=\"sample-reserved\">₹400.00"));
+            assertTrue(afterLimit.contains("Cancel order Q-2"));
+
+            String updated = submitAndRead(client, base, "/sample-quotes/publish",
+                    auth + "&bidPrice=98&bidShares=6&askPrice=99&askShares=4");
+            assertTrue(updated.contains("Filled 1 waiting order."));
+            assertTrue(updated.contains("id=\"sample-holdings\">36"));
+            assertTrue(updated.contains("id=\"sample-reserved\">₹0.00"));
+            assertTrue(updated.contains("No open orders"));
+            assertTrue(updated.contains("<td>₹99.00</td><td>4</td>"));
+            assertTrue(get(client, base + "/").body().contains("$25,000.00"));
+
+            String waiting = submitAndRead(client, base, "/sample-quotes/orders", buy + "&type=LIMIT&price=98");
+            assertTrue(waiting.contains("id=\"sample-reserved\">₹980.00"));
+            String cancelled = submitAndRead(client, base, "/sample-quotes/cancel", auth + "&id=Q-3");
+            assertTrue(cancelled.contains("Order Q-3 cancelled."));
+            assertTrue(cancelled.contains("id=\"sample-reserved\">₹0.00"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void expiredSampleQuoteBlocksFillsUntilTheUserPublishesAFreshQuote() throws Exception {
+        var now = new AtomicReference<>(Instant.EPOCH);
+        var server = PaperDashboard.start(0, null, now::get);
+        try (var client = HttpClient.newHttpClient()) {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            String path = base + "/sample-quotes";
+            String initial = get(client, path).body();
+            assertTrue(initial.contains("data-remaining-ms=\"60000\">Quote is fresh"));
+            assertEquals(200, get(client, base + "/sample-quotes.js").statusCode());
+            String auth = "token=" + token(initial);
+
+            now.set(Instant.EPOCH.plusSeconds(60));
+            var blocked = post(client, path + "/orders", auth + "&side=BUY&type=MARKET&quantity=1");
+            assertEquals(422, blocked.statusCode());
+            assertTrue(blocked.body().contains("No fresh quote for ABC"));
+            assertTrue(blocked.body().contains("data-remaining-ms=\"0\">Quote is stale"));
+            assertTrue(blocked.body().contains("id=\"sample-holdings\">20"));
+            assertTrue(blocked.body().contains("No fills yet"));
+
+            String waiting = submitAndRead(client, base, "/sample-quotes/orders",
+                    auth + "&side=BUY&type=LIMIT&quantity=1&price=100");
+            assertTrue(waiting.contains("Order Q-1 is open."));
+            assertTrue(waiting.contains("id=\"sample-reserved\">₹100.00"));
+            assertTrue(waiting.contains("No fills yet"));
+
+            String afterPublish = submitAndRead(client, base, "/sample-quotes/publish",
+                    auth + "&bidPrice=98&bidShares=6&askPrice=99&askShares=4");
+            assertTrue(afterPublish.contains("Filled 1 waiting order."));
+            assertTrue(afterPublish.contains("data-remaining-ms=\"60000\">Quote is fresh"));
+            assertTrue(afterPublish.contains("id=\"sample-holdings\">21"));
+            assertTrue(afterPublish.contains("id=\"sample-reserved\">₹0.00"));
+            assertTrue(afterPublish.contains("<td>₹99.00</td><td>1</td>"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"disconnect, reconnect, Feed is disconnected", "close, open, Market is closed"})
+    void sampleDashboardPausesFillsImmediatelyAndRequiresANewQuoteAfterRecovery(
+            String pause, String resume, String pausedStatus) throws Exception {
+        var now = new AtomicReference<>(Instant.EPOCH);
+        var server = PaperDashboard.start(0, null, now::get);
+        try (var client = HttpClient.newHttpClient()) {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            String path = base + "/sample-quotes";
+            String auth = "token=" + token(get(client, path).body());
+            String buy = auth + "&side=BUY&quantity=1";
+            String quote = auth + "&bidPrice=98&bidShares=6&askPrice=99&askShares=4";
+
+            now.set(Instant.EPOCH.plusSeconds(1));
+            String paused = submitAndRead(client, base, "/sample-quotes/state", auth + "&action=" + pause);
+            assertTrue(paused.contains("data-remaining-ms=\"59000\">" + pausedStatus));
+            var market = post(client, path + "/orders", buy + "&type=MARKET");
+            assertEquals(422, market.statusCode());
+            assertTrue(market.body().contains("No fresh quote for ABC. " + pausedStatus));
+            String waiting = submitAndRead(client, base, "/sample-quotes/orders", buy + "&type=LIMIT&price=100");
+            assertTrue(waiting.contains("id=\"sample-reserved\">₹100.00"));
+            assertTrue(waiting.contains("No fills yet"));
+
+            now.set(Instant.EPOCH.plusSeconds(2));
+            var blockedQuote = post(client, path + "/publish", quote);
+            assertEquals(422, blockedQuote.statusCode());
+            assertTrue(blockedQuote.body().contains("No fills yet"));
+            assertTrue(blockedQuote.body().contains("id=\"sample-holdings\">20"));
+
+            String resumed = submitAndRead(client, base, "/sample-quotes/state", auth + "&action=" + resume);
+            assertTrue(resumed.contains("Waiting for a new quote"));
+            assertTrue(resumed.contains("No fills yet"));
+            assertEquals(422, post(client, path + "/orders", buy + "&type=MARKET").statusCode());
+
+            now.set(Instant.EPOCH.plusSeconds(3));
+            String filled = submitAndRead(client, base, "/sample-quotes/publish", quote);
+            assertTrue(filled.contains("Filled 1 waiting order."));
+            assertTrue(filled.contains("id=\"sample-holdings\">21"));
+            assertTrue(filled.contains("id=\"sample-reserved\">₹0.00"));
+            assertTrue(filled.contains("<td>₹99.00</td><td>1</td>"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static String token(String page) {
+        var field = TOKEN_FIELD.matcher(page);
+        assertTrue(field.find());
+        return field.group(1);
+    }
+
+    private static String submitAndRead(HttpClient client, String base, String path, String form) throws Exception {
+        var response = post(client, base + path, form);
+        assertEquals(303, response.statusCode(), response.body());
+        return get(client, base + response.headers().firstValue("Location").orElseThrow()).body();
     }
 
     private static HttpResponse<String> get(HttpClient client, String url) throws Exception {

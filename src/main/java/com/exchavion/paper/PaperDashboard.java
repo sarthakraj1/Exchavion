@@ -16,6 +16,7 @@ import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,8 @@ public final class PaperDashboard {
     private static final List<String> SYMBOLS = List.of("ABC", "XYZ");
     private static final String TRADER = "demo";
     private static final String MAKER = "demo-liquidity";
+    private static final String SAMPLE_SYMBOL = "ABC";
+    private static final String SAMPLE_PATH = "/sample-quotes";
     private static final int FORM_LIMIT = 4096;
     private static final PaperAccount OPENING_ACCOUNT =
             new PaperAccount(new BigDecimal("25000.00"), Map.of("ABC", 40L, "XYZ", 25L));
@@ -41,36 +44,52 @@ public final class PaperDashboard {
     private final String token = UUID.randomUUID().toString();
     private final String template;
     private final String marketPage;
+    private final SampleQuoteView sampleView;
+    private final QuotedPaperTrading sampleTrading;
+    private final InstantSource sampleClock;
     private final Map<String, String> assets;
     private final UpstoxMarketData marketData;
     private long nextOrderId = 1;
+    private long nextSampleOrderId = 1;
 
-    private PaperDashboard(String analyticsToken) throws IOException {
+    private PaperDashboard(UpstoxMarketData marketData, InstantSource sampleClock)
+            throws IOException {
         template = resource("dashboard.html");
         marketPage = resource("market.html");
+        this.sampleClock = sampleClock;
+        sampleTrading = new QuotedPaperTrading(TRADER,
+                new PaperAccount(new BigDecimal("25000.00"), Map.of(SAMPLE_SYMBOL, 20L)), sampleClock);
+        sampleView = new SampleQuoteView(sampleTrading, SAMPLE_SYMBOL, token, resource("sample-quotes.html"));
+        sampleTrading.updateQuote(new QuotedPaperTrading.Quote(SAMPLE_SYMBOL, sampleClock.instant(),
+                new QuotedPaperTrading.Level(new BigDecimal("99.00"), 6),
+                new QuotedPaperTrading.Level(new BigDecimal("100.00"), 6)));
         assets = Map.of(
                 "/dashboard.css", resource("dashboard.css"),
                 "/dashboard.js", resource("dashboard.js"),
                 "/price-chart.js", resource("price-chart.js"),
-                "/market.js", resource("market.js"));
-        marketData = analyticsToken == null || analyticsToken.isBlank()
-                ? null : new UpstoxMarketData(analyticsToken.strip());
+                "/market.js", resource("market.js"),
+                "/sample-quotes.js", resource("sample-quotes.js"));
+        this.marketData = marketData;
         seed("ABC", "101.25", "101.00", "100.75", "101.50", "101.75", "102.00");
         seed("XYZ", "48.25", "48.00", "47.75", "48.50", "48.75", "49.00");
     }
 
     public static void main(String[] args) throws IOException {
         int port = args.length == 0 ? 8080 : Integer.parseInt(args[0]);
-        HttpServer server = start(port, System.getenv("UPSTOX_ANALYTICS_TOKEN"));
+        String analyticsToken = System.getenv("UPSTOX_ANALYTICS_TOKEN");
+        UpstoxMarketData live = analyticsToken == null || analyticsToken.isBlank()
+                ? null : new UpstoxMarketData(analyticsToken.strip());
+        HttpServer server = start(port, live, InstantSource.system());
         System.out.println("Exchavion Paper Trading is open at http://127.0.0.1:" + server.getAddress().getPort());
     }
 
     static HttpServer start(int port) throws IOException {
-        return start(port, null);
+        return start(port, null, InstantSource.system());
     }
 
-    private static HttpServer start(int port, String analyticsToken) throws IOException {
-        PaperDashboard dashboard = new PaperDashboard(analyticsToken);
+    static HttpServer start(int port, UpstoxMarketData live, InstantSource sampleClock)
+            throws IOException {
+        PaperDashboard dashboard = new PaperDashboard(live, sampleClock);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         // The JDK's default executor handles the demo ledger on one thread.
         server.createContext("/", dashboard::handle);
@@ -93,7 +112,7 @@ public final class PaperDashboard {
             String path = exchange.getRequestURI().getPath();
             String method = exchange.getRequestMethod();
             switch (path) {
-                case "/" -> {
+                case "/", SAMPLE_PATH -> {
                     if (!method.equals("GET")) {
                         methodNotAllowed(exchange, "GET");
                         return;
@@ -105,9 +124,14 @@ public final class PaperDashboard {
                         send(exchange, 400, "text/plain", "Invalid query");
                         return;
                     }
-                    render(exchange, 200, selected(query.get("symbol")), query.getOrDefault("notice", ""), false, Map.of());
+                    String notice = query.getOrDefault("notice", "");
+                    if (path.equals(SAMPLE_PATH)) {
+                        send(exchange, 200, "text/html", sampleView.render(notice, false, Map.of(), Map.of()));
+                    } else {
+                        render(exchange, 200, selected(query.get("symbol")), notice, false, Map.of());
+                    }
                 }
-                case "/dashboard.css", "/dashboard.js", "/price-chart.js", "/market.js" -> {
+                case "/dashboard.css", "/dashboard.js", "/price-chart.js", "/market.js", "/sample-quotes.js" -> {
                     if (method.equals("GET")) {
                         send(exchange, 200, path.endsWith(".css") ? "text/css" : "text/javascript", assets.get(path));
                     } else {
@@ -125,6 +149,14 @@ public final class PaperDashboard {
                 case "/orders", "/cancel" -> {
                     if (method.equals("POST")) {
                         changeOrder(exchange, path);
+                    } else {
+                        methodNotAllowed(exchange, "POST");
+                    }
+                }
+                case "/sample-quotes/orders", "/sample-quotes/publish", "/sample-quotes/cancel",
+                        "/sample-quotes/state" -> {
+                    if (method.equals("POST")) {
+                        changeSample(exchange, path);
                     } else {
                         methodNotAllowed(exchange, "POST");
                     }
@@ -169,29 +201,36 @@ public final class PaperDashboard {
         send(exchange, status, "application/json", new Gson().toJson(result));
     }
 
-    private void changeOrder(HttpExchange exchange, String path) throws IOException {
+    private Map<String, String> readForm(HttpExchange exchange) throws IOException {
         String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
         if (contentType == null || !contentType.split(";", 2)[0].trim().equalsIgnoreCase("application/x-www-form-urlencoded")) {
             send(exchange, 415, "text/plain", "Submit the dashboard form");
-            return;
+            return null;
         }
         byte[] body = exchange.getRequestBody().readNBytes(FORM_LIMIT + 1);
         if (body.length > FORM_LIMIT) {
             send(exchange, 413, "text/plain", "Form is too large");
-            return;
+            return null;
         }
         Map<String, String> form;
         try {
             form = fields(new String(body, StandardCharsets.UTF_8));
         } catch (IllegalArgumentException ex) {
             send(exchange, 400, "text/plain", "Invalid form");
-            return;
+            return null;
         }
         if (!token.equals(form.get("token"))) {
             send(exchange, 403, "text/plain", "Reload the dashboard and try again");
+            return null;
+        }
+        return form;
+    }
+
+    private void changeOrder(HttpExchange exchange, String path) throws IOException {
+        Map<String, String> form = readForm(exchange);
+        if (form == null) {
             return;
         }
-
         String selected = selected(form.get("view"));
         String notice;
         try {
@@ -200,7 +239,10 @@ public final class PaperDashboard {
                 throw new IllegalArgumentException("Choose a demo symbol");
             }
             if (path.equals("/orders")) {
-                notice = submit(form, symbol);
+                Order order = parseOrder(form, "P-" + nextOrderId, symbol);
+                List<Trade> fills = trading.submit(order);
+                nextOrderId++;
+                notice = orderNotice(order, fills);
                 selected = symbol;
             } else {
                 String id = form.get("id");
@@ -215,12 +257,83 @@ public final class PaperDashboard {
             render(exchange, 422, selected, ex.getMessage(), true, path.equals("/orders") ? form : Map.of());
             return;
         }
-        exchange.getResponseHeaders().set("Location", "/?symbol=" + selected + "&notice="
-                + URLEncoder.encode(notice, StandardCharsets.UTF_8));
-        exchange.sendResponseHeaders(303, -1);
+        redirect(exchange, "/?symbol=" + selected + "&notice=", notice);
     }
 
-    private String submit(Map<String, String> form, String symbol) {
+    private void changeSample(HttpExchange exchange, String path) throws IOException {
+        Map<String, String> form = readForm(exchange);
+        if (form == null) {
+            return;
+        }
+        String notice;
+        try {
+            switch (path) {
+                case "/sample-quotes/orders" -> {
+                    Order order = parseOrder(form, "Q-" + nextSampleOrderId, SAMPLE_SYMBOL);
+                    List<Trade> fills = sampleTrading.submit(order);
+                    nextSampleOrderId++;
+                    notice = orderNotice(order, fills);
+                }
+                case "/sample-quotes/publish" -> {
+                    Instant receivedAt = sampleClock.instant();
+                    var status = sampleTrading.quoteStatus(SAMPLE_SYMBOL);
+                    if (status == QuotedPaperTrading.QuoteStatus.FEED_DISCONNECTED
+                            || status == QuotedPaperTrading.QuoteStatus.MARKET_CLOSED) {
+                        throw new IllegalStateException(status.description + ". Quotes cannot be published.");
+                    }
+                    var quote = new QuotedPaperTrading.Quote(SAMPLE_SYMBOL, receivedAt,
+                            sampleLevel(form, "bid"), sampleLevel(form, "ask"));
+                    List<Trade> fills = sampleTrading.updateQuote(quote);
+                    if (sampleTrading.quoteDepth(SAMPLE_SYMBOL).quote() != quote) {
+                        throw new IllegalStateException("Publish a newer quote. Try again.");
+                    }
+                    notice = fills.isEmpty() ? "Sample quote published."
+                            : "Sample quote published. Filled " + fills.size()
+                            + (fills.size() == 1 ? " waiting order." : " waiting orders.");
+                }
+                case "/sample-quotes/cancel" -> {
+                    String id = form.get("id");
+                    if (!sampleTrading.cancel(SAMPLE_SYMBOL, id)) {
+                        throw new IllegalStateException("That order is no longer open");
+                    }
+                    notice = "Order " + id + " cancelled.";
+                }
+                case "/sample-quotes/state" -> {
+                    switch (form.getOrDefault("action", "")) {
+                        case "disconnect" -> sampleTrading.setFeedConnected(false);
+                        case "reconnect" -> sampleTrading.setFeedConnected(true);
+                        case "close" -> sampleTrading.setMarketOpen(SAMPLE_SYMBOL, false);
+                        case "open" -> sampleTrading.setMarketOpen(SAMPLE_SYMBOL, true);
+                        default -> throw new IllegalArgumentException("Unknown sample feed or market action");
+                    }
+                    notice = "";
+                }
+                default -> throw new IllegalArgumentException("Unknown sample order action");
+            }
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            Map<String, String> orderForm = path.endsWith("/orders") ? form : Map.of();
+            Map<String, String> quoteForm = path.endsWith("/publish") ? form : Map.of();
+            send(exchange, 422, "text/html", sampleView.render(ex.getMessage(), true, orderForm, quoteForm));
+            return;
+        }
+        redirect(exchange, SAMPLE_PATH + "?notice=", notice);
+    }
+
+    private static QuotedPaperTrading.Level sampleLevel(Map<String, String> form, String side) {
+        long shares;
+        try {
+            shares = Long.parseLong(form.getOrDefault(side + "Shares", "").strip());
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Enter a nonnegative whole-share " + side + " size");
+        }
+        if (shares < 0) {
+            throw new IllegalArgumentException("Enter a nonnegative whole-share " + side + " size");
+        }
+        return shares == 0 ? null
+                : new QuotedPaperTrading.Level(positivePrice(form.getOrDefault(side + "Price", ""), side + " price"), shares);
+    }
+
+    private static Order parseOrder(Map<String, String> form, String id, String symbol) {
         String sideInput = form.get("side");
         String typeInput = form.get("type");
         if (!"BUY".equals(sideInput) && !"SELL".equals(sideInput)) {
@@ -237,10 +350,11 @@ public final class PaperDashboard {
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException("Enter a positive whole-share quantity");
         }
-        BigDecimal price = type == OrderType.LIMIT ? limitPrice(form.getOrDefault("price", "").strip()) : null;
-        Order order = new Order("P-" + nextOrderId, TRADER, symbol, side, type, price, shares, Instant.now());
-        List<Trade> fills = trading.submit(order);
-        nextOrderId++;
+        BigDecimal price = type == OrderType.LIMIT ? positivePrice(form.getOrDefault("price", ""), "limit price") : null;
+        return new Order(id, TRADER, symbol, side, type, price, shares, Instant.now());
+    }
+
+    private static String orderNotice(Order order, List<Trade> fills) {
         return switch (order.getStatus()) {
             case NEW -> "Order " + order.getOrderId() + " is open.";
             case PARTIALLY_FILLED -> "Filled " + order.getFilledQuantity() + " shares. "
@@ -252,11 +366,17 @@ public final class PaperDashboard {
         };
     }
 
-    private static BigDecimal limitPrice(String price) {
+    private static BigDecimal positivePrice(String input, String label) {
+        String price = input.strip();
         if (!price.matches("[0-9]{1,12}(\\.[0-9]{1,2})?") || new BigDecimal(price).signum() <= 0) {
-            throw new IllegalArgumentException("Enter a positive limit price with up to two decimal places");
+            throw new IllegalArgumentException("Enter a positive " + label + " with up to two decimal places");
         }
         return new BigDecimal(price);
+    }
+
+    private static void redirect(HttpExchange exchange, String path, String notice) throws IOException {
+        exchange.getResponseHeaders().set("Location", path + URLEncoder.encode(notice, StandardCharsets.UTF_8));
+        exchange.sendResponseHeaders(303, -1);
     }
 
     private void render(HttpExchange exchange, int status, String symbol, String notice, boolean error,

@@ -138,15 +138,15 @@ final class DashboardView {
         return currency.format(amount);
     }
 
-    private static String side(OrderSide side) {
+    static String side(OrderSide side) {
         return side == OrderSide.BUY ? "<span class=\"buy\">Buy</span>" : "<span class=\"sell\">Sell</span>";
     }
 
-    private static String checked(Map<String, String> form, String field, String value, String fallback) {
+    static String checked(Map<String, String> form, String field, String value, String fallback) {
         return value.equals(form.getOrDefault(field, fallback)) ? " checked" : "";
     }
 
-    private static String escape(String text) {
+    static String escape(String text) {
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 .replace("\"", "&quot;").replace("'", "&#39;");
     }
