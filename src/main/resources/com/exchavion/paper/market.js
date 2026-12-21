@@ -150,6 +150,7 @@ function selectInstrument(instrument, button) {
     quoteStatus.textContent = historicalOnly ? "Fincrux · Historical daily prices"
         : yahoo ? "Yahoo Finance · Loading quote…" : "Upstox · Connecting…";
     latestQuote = null;
+    if (streaming) selectPaperStock(instrument);
     loadChart();
     if (streaming) pollQuote(instrument);
 }
@@ -235,6 +236,7 @@ async function pollQuote(instrument) {
         if (request.signal.aborted || selected !== instrument) return;
         latestQuote = quote;
         showQuote(quote);
+        if (quote.paper) showPaperAccount(quote.paper);
         updateCandle(quote);
         showChartStatus();
     } catch (error) {
@@ -245,6 +247,88 @@ async function pollQuote(instrument) {
         }
     }
 }
+
+const paperPanel = document.querySelector("#live-paper");
+const paperForm = document.querySelector("#live-paper-order");
+const paperMessage = document.querySelector("#live-paper-message");
+const paperStatus = document.querySelector("#live-paper-status");
+const paperLimit = document.querySelector("#live-paper-limit");
+const paperOrders = document.querySelector("#live-paper-open");
+const paperFills = document.querySelector("#live-paper-fills");
+let paperBusy = false;
+
+function selectPaperStock(instrument) {
+    paperPanel.hidden = false;
+    document.querySelector("#live-paper-symbol").textContent = instrumentLabel(instrument);
+    paperMessage.textContent = "";
+    showPaperAccount({status: "Waiting for a quote", orders: [], fills: []});
+}
+
+function showPaperAccount(snapshot) {
+    const depth = (label, level) => level ? `${label} ${currency.format(level.price)} × ${level.shares}` : `${label} —`;
+    paperStatus.textContent = `${snapshot.status} · ${depth("Bid", snapshot.bid)} · ${depth("Ask", snapshot.ask)}`;
+    document.querySelector("#live-paper-cash").textContent = snapshot.cash == null ? "—" : currency.format(snapshot.cash);
+    document.querySelector("#live-paper-available").textContent = snapshot.available == null ? "—" : currency.format(snapshot.available);
+    document.querySelector("#live-paper-shares").textContent = snapshot.shares ?? "—";
+    renderPaperRows(paperOrders, snapshot.orders, true);
+    renderPaperRows(paperFills, snapshot.fills, false);
+}
+
+function renderPaperRows(table, entries, cancellable) {
+    const signature = JSON.stringify([selected.key, entries]);
+    if (table.dataset.entries === signature) return;
+    table.dataset.entries = signature;
+    table.replaceChildren();
+    if (!entries.length) {
+        const cell = table.insertRow().insertCell();
+        cell.colSpan = cancellable ? 5 : 4;
+        cell.textContent = cancellable ? "No open orders" : "No fills yet";
+    }
+    for (const entry of entries) {
+        const row = table.insertRow();
+        for (const value of [entry.id ?? entry.orderId, entry.side, currency.format(entry.price),
+            entry.remaining ?? entry.quantity]) {
+            row.insertCell().textContent = value;
+        }
+        if (cancellable) {
+            const cancel = document.createElement("button");
+            cancel.className = "cancel";
+            cancel.textContent = "Cancel";
+            const key = selected.key;
+            cancel.addEventListener("click", () => sendPaperOrder(key, "cancel", {id: entry.id}));
+            row.insertCell().append(cancel);
+        }
+    }
+}
+
+async function sendPaperOrder(key, action, fields) {
+    if (paperBusy) return;
+    paperBusy = true;
+    paperForm.querySelector("button[type=submit]").disabled = true;
+    try {
+        const body = new URLSearchParams({...fields, symbol: key, token: paperForm.elements.token.value});
+        const response = await fetch(`/market/paper/${action}`, {method: "POST", body});
+        const result = await response.json();
+        if (selected?.key === key) {
+            paperMessage.textContent = result.notice ?? result.error ?? "The paper order could not be processed.";
+        }
+    } catch {
+        if (selected?.key === key) paperMessage.textContent = "Check the order list before retrying.";
+    } finally {
+        paperBusy = false;
+        paperForm.querySelector("button[type=submit]").disabled = false;
+    }
+}
+
+paperForm.elements.type.addEventListener("change", () => {
+    const limit = paperForm.elements.type.value === "LIMIT";
+    paperLimit.hidden = !limit;
+    paperForm.elements.price.required = limit;
+});
+paperForm.addEventListener("submit", event => {
+    event.preventDefault();
+    if (streaming && selected) sendPaperOrder(selected.key, "orders", Object.fromEntries(new FormData(paperForm)));
+});
 
 function showQuote(quote) {
     const live = quote.connected && quote.status === "NORMAL_OPEN";

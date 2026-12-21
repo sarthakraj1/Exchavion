@@ -52,6 +52,7 @@ public final class PaperDashboard {
     private final YahooMarketData yahooData;
     private long nextOrderId = 1;
     private long nextSampleOrderId = 1;
+    private long nextUpstoxPaperOrderId = 1;
 
     private PaperDashboard(UpstoxMarketData marketData, FincruxMarketHistory marketHistory, YahooMarketData yahooData,
                            InstantSource sampleClock) throws IOException {
@@ -164,13 +165,21 @@ public final class PaperDashboard {
                                 : yahooData != null ? "yahoo" : "unconfigured";
                         String title = mode.equals("yahoo") ? "NSE, BSE &amp; U.S. Market Data" : "NSE &amp; BSE Market Data";
                         send(exchange, 200, "text/html", marketPage.replace("{{mode}}", mode)
-                                .replace("{{marketTitle}}", title));
+                                .replace("{{marketTitle}}", title)
+                                .replace("{{paperToken}}", marketData == null ? "" : token));
                     } else {
                         methodNotAllowed(exchange, "GET");
                     }
                 }
                 case "/market/instruments", "/market/catalog", "/market/prices", "/market/chart", "/market/quote" ->
                         marketRequest(exchange, method, path);
+                case "/market/paper/orders", "/market/paper/cancel" -> {
+                    if (method.equals("POST")) {
+                        changeUpstoxPaperOrder(exchange, path);
+                    } else {
+                        methodNotAllowed(exchange, "POST");
+                    }
+                }
                 case "/orders", "/cancel" -> {
                     if (method.equals("POST")) {
                         changeOrder(exchange, path);
@@ -227,6 +236,8 @@ public final class PaperDashboard {
             sendJson(exchange, 200, response);
         } catch (IllegalArgumentException ex) {
             sendJson(exchange, 400, Map.of("error", "Invalid market data request. Select a listed instrument and chart range."));
+        } catch (IllegalStateException ex) {
+            sendJson(exchange, 422, Map.of("error", ex.getMessage()));
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             sendJson(exchange, 503, Map.of("error", "Market data request interrupted."));
@@ -298,6 +309,32 @@ public final class PaperDashboard {
             return;
         }
         redirect(exchange, "/?symbol=" + selected + "&notice=", notice);
+    }
+
+    private void changeUpstoxPaperOrder(HttpExchange exchange, String path) throws IOException {
+        if (marketData == null) {
+            sendJson(exchange, 404, Map.of("error", "Upstox paper orders require a configured market feed."));
+            return;
+        }
+        Map<String, String> form = readForm(exchange);
+        if (form == null) return;
+        String key = form.getOrDefault("symbol", "");
+        try {
+            String notice;
+            if (path.endsWith("/orders")) {
+                Order order = parseOrder(form, "U-" + nextUpstoxPaperOrderId, key);
+                List<Trade> fills = marketData.submitPaperOrder(order);
+                nextUpstoxPaperOrderId++;
+                notice = orderNotice(order, fills);
+            } else {
+                String id = form.getOrDefault("id", "");
+                if (!marketData.cancelPaperOrder(key, id)) throw new IllegalStateException("That paper order is no longer open.");
+                notice = "Paper order " + id + " cancelled.";
+            }
+            sendJson(exchange, 200, Map.of("notice", notice));
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            sendJson(exchange, 422, Map.of("error", ex.getMessage()));
+        }
     }
 
     private void changeSample(HttpExchange exchange, String path) throws IOException {

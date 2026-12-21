@@ -208,12 +208,24 @@ public final class QuotedPaperTrading {
 
     /** Uses each fresh, newer snapshot once and fills resting limits by price, then submission order. */
     public List<Trade> updateQuote(Quote quote) {
+        return updateQuote(quote, false);
+    }
+
+    void updateStreamingQuote(Quote quote) {
+        updateQuote(quote, true);
+    }
+
+    private List<Trade> updateQuote(Quote quote, boolean retainConsumedSize) {
         Liquidity previous = quotes.get(quote.symbol());
         if (quoteStatus(quote.symbol(), quote) != QuoteStatus.FRESH
                 || (previous != null && !quote.timestamp().isAfter(previous.quote.timestamp()))) {
             return List.of();
         }
         var liquidity = new Liquidity(quote);
+        if (retainConsumedSize && previous != null && quoteStatus(quote.symbol(), previous.quote) != QuoteStatus.AWAITING_QUOTE) {
+            if (Objects.equals(quote.bid(), previous.quote.bid())) liquidity.bidShares = previous.bidShares;
+            if (Objects.equals(quote.ask(), previous.quote.ask())) liquidity.askShares = previous.askShares;
+        }
         quotes.put(quote.symbol(), liquidity);
         List<Trade> fills = new ArrayList<>();
         for (OrderSide side : OrderSide.values()) {

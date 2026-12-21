@@ -1,5 +1,7 @@
 package com.exchavion.paper;
 
+import com.exchavion.model.Order;
+import com.exchavion.model.Trade;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -43,7 +45,7 @@ final class UpstoxMarketData {
     private final UpstoxInstrumentCatalog catalog;
     private final YahooMarketData chartFallback;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
-    private final UpstoxQuoteStream stream = new UpstoxQuoteStream(http, this::authorizeStream);
+    private final UpstoxQuoteStream stream;
     private final LinkedHashMap<String, Instrument> instruments = new LinkedHashMap<>();
     private final LinkedHashMap<ChartRequest, CachedChart> charts = new LinkedHashMap<>();
 
@@ -56,11 +58,17 @@ final class UpstoxMarketData {
     }
 
     UpstoxMarketData(String token, URI api, Clock clock, URI catalogUri, YahooMarketData chartFallback) {
+        this(token, api, clock, catalogUri, chartFallback, null);
+    }
+
+    UpstoxMarketData(String token, URI api, Clock clock, URI catalogUri, YahooMarketData chartFallback,
+                     UpstoxQuoteStream stream) {
         this.token = token;
         this.api = api;
         this.clock = clock;
         catalog = new UpstoxInstrumentCatalog(http, catalogUri, clock);
         this.chartFallback = chartFallback;
+        this.stream = stream == null ? new UpstoxQuoteStream(http, this::authorizeStream, clock) : stream;
     }
 
     UpstoxInstrumentCatalog.Page browse(String exchange, String term, int offset) throws IOException, InterruptedException {
@@ -109,6 +117,16 @@ final class UpstoxMarketData {
     UpstoxQuoteStream.Quote quote(String key) throws IOException, InterruptedException {
         requireInstrument(key);
         return stream.quote(key);
+    }
+
+    List<Trade> submitPaperOrder(Order order) {
+        requireInstrument(order.getSymbol());
+        return stream.submitPaperOrder(order);
+    }
+
+    boolean cancelPaperOrder(String key, String orderId) {
+        // An open order can still be cancelled after the listing leaves a refreshed catalog.
+        return stream.cancelPaperOrder(key, orderId);
     }
 
     Chart chart(String key, String range) throws IOException, InterruptedException {

@@ -1,14 +1,24 @@
 package com.exchavion.paper;
 
+import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpServer;
+import com.upstox.marketdatafeederv3udapi.rpc.proto.MarketDataFeedV3;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.lang.reflect.Proxy;
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
@@ -250,6 +260,79 @@ class PaperDashboardTest {
             assertTrue(abc.contains("No fills yet"));
         } finally {
             server.stop(0);
+        }
+    }
+
+    @Test
+    void marketPaperTicketWaitsForLiveDepthAndFillsOnlyInTheSimulator() throws Exception {
+        String key = "NSE_EQ|INE002A01018";
+        var time = new AtomicReference<>(Instant.parse("2026-12-22T04:00:00Z"));
+        var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.createContext("/v2/instruments/search", exchange -> {
+            try (exchange) {
+                byte[] result = """
+                        {"status":"success","data":[{"instrument_key":"NSE_EQ|INE002A01018",
+                        "segment":"NSE_EQ","exchange":"NSE","trading_symbol":"RELIANCE","name":"Reliance Industries"}]}
+                        """.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, result.length);
+                exchange.getResponseBody().write(result);
+            }
+        });
+        upstream.start();
+        try (var client = HttpClient.newHttpClient()) {
+            var stream = new UpstoxQuoteStream(client, () -> {
+                throw new AssertionError("Fixture supplies an open socket");
+            }, time::get);
+            var socket = (WebSocket) Proxy.newProxyInstance(WebSocket.class.getClassLoader(),
+                    new Class<?>[]{WebSocket.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("sendBinary")) return CompletableFuture.completedFuture(proxy);
+                        throw new UnsupportedOperationException(method.getName());
+                    });
+            stream.opened(socket);
+            URI api = URI.create("http://127.0.0.1:" + upstream.getAddress().getPort() + "/");
+            var live = new UpstoxMarketData("fixture-token", api, Clock.fixed(time.get(), UpstoxMarketData.INDIA),
+                    api, new YahooMarketData(api), stream);
+            var server = PaperDashboard.start(0, live, null, time::get);
+            try {
+                String base = "http://127.0.0.1:" + server.getAddress().getPort();
+                String encoded = URLEncoder.encode(key, StandardCharsets.UTF_8);
+                String quoteUrl = base + "/market/quote?key=" + encoded;
+                String orderUrl = base + "/market/paper/orders";
+                String auth = "token=" + token(get(client, base + "/market").body());
+                assertEquals(200, get(client, base + "/market/instruments?q=RELIANCE").statusCode());
+                assertEquals(200, get(client, quoteUrl).statusCode());
+                stream.received(socket, MarketDataFeedV3.FeedResponse.newBuilder()
+                        .setMarketInfo(MarketDataFeedV3.MarketInfo.newBuilder()
+                                .putSegmentStatus("NSE_EQ", MarketDataFeedV3.MarketStatus.NORMAL_OPEN)).build().toByteArray());
+                assertEquals(403, post(client, orderUrl, "token=invalid").statusCode());
+                String form = auth + "&symbol=" + encoded + "&side=BUY&quantity=2";
+                assertEquals(422, post(client, orderUrl, form + "&type=MARKET").statusCode());
+                assertEquals(200, post(client, orderUrl, form + "&type=LIMIT&price=100").statusCode());
+
+                long now = time.updateAndGet(value -> value.plusMillis(1)).toEpochMilli();
+                var level = MarketDataFeedV3.MarketLevel.newBuilder().addBidAskQuote(
+                        MarketDataFeedV3.Quote.newBuilder().setBidP(98).setBidQ(5).setAskP(99).setAskQ(1));
+                var market = MarketDataFeedV3.MarketFullFeed.newBuilder().setMarketLevel(level)
+                        .setLtpc(MarketDataFeedV3.LTPC.newBuilder().setLtp(98.5).setLtt(now));
+                var feed = MarketDataFeedV3.Feed.newBuilder().setFullFeed(
+                        MarketDataFeedV3.FullFeed.newBuilder().setMarketFF(market));
+                var frame = MarketDataFeedV3.FeedResponse.newBuilder().setCurrentTs(now).putFeeds(key, feed.build());
+                stream.received(socket, frame.setType(MarketDataFeedV3.Type.initial_feed).build().toByteArray());
+                assertTrue(get(client, quoteUrl).body().contains("\"remaining\":2"));
+                stream.received(socket, frame.setType(MarketDataFeedV3.Type.live_feed).build().toByteArray());
+                var quote = JsonParser.parseString(get(client, quoteUrl).body()).getAsJsonObject();
+                assertEquals(98.5, quote.get("price").getAsDouble());
+                var paper = quote.getAsJsonObject("paper");
+                assertEquals(1, paper.get("shares").getAsInt());
+                assertEquals(99.0, paper.getAsJsonArray("fills").get(0).getAsJsonObject().get("price").getAsDouble());
+                assertEquals(200, post(client, base + "/market/paper/cancel",
+                        auth + "&symbol=" + encoded + "&id=U-1").statusCode());
+                assertTrue(get(client, base + "/sample-quotes").body().contains("No fills yet"));
+            } finally {
+                server.stop(0);
+            }
+        } finally {
+            upstream.stop(0);
         }
     }
 

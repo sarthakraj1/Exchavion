@@ -66,7 +66,43 @@
         <p class="visually-hidden" id="chart-help">Use the left and right arrow keys to inspect candles.</p>
       </section>
     </div>
-    <footer>Market data for private use. Paper orders use the simulated order book.</footer>
+    <section class="panel" id="live-paper" aria-labelledby="live-paper-heading" hidden>
+      <div class="panel-heading"><h2 id="live-paper-heading">Paper orders</h2><span id="live-paper-symbol" class="symbol"></span></div>
+      <p class="sample-help sample-quote-status" id="live-paper-status">Waiting for a quote</p>
+      <dl class="balances">
+        <div><dt>Virtual cash</dt><dd id="live-paper-cash">—</dd></div>
+        <div><dt>Available to spend</dt><dd id="live-paper-available">—</dd></div>
+        <div><dt>Shares held</dt><dd id="live-paper-shares">—</dd></div>
+      </dl>
+      <form class="ticket-form" id="live-paper-order" method="post" action="/market/paper/orders">
+        <input type="hidden" name="token" value="{{paperToken}}">
+        <div class="fields">
+          <label>Side <select name="side"><option value="BUY">Buy</option><option value="SELL">Sell</option></select></label>
+          <label>Order type <select name="type"><option value="MARKET">Market</option><option value="LIMIT">Limit</option></select></label>
+          <label>Shares <input name="quantity" type="number" min="1" step="1" value="1" required></label>
+          <label id="live-paper-limit" hidden>Limit price (₹) <input name="price" type="text" inputmode="decimal" maxlength="15"></label>
+        </div>
+        <button class="submit" type="submit">Submit paper order</button>
+        <p id="live-paper-message" role="status"></p>
+      </form>
+      <div class="sample-grid">
+        <section class="table-scroll" aria-labelledby="live-paper-open-heading">
+          <div class="panel-heading"><h3 id="live-paper-open-heading">Open orders</h3></div>
+          <table>
+            <thead><tr><th scope="col">Order</th><th scope="col">Side</th><th scope="col">Limit</th><th scope="col">Remaining</th><th scope="col">Action</th></tr></thead>
+            <tbody id="live-paper-open"></tbody>
+          </table>
+        </section>
+        <section class="table-scroll" aria-labelledby="live-paper-fills-heading">
+          <div class="panel-heading"><h3 id="live-paper-fills-heading">Recent fills</h3></div>
+          <table>
+            <thead><tr><th scope="col">Order</th><th scope="col">Side</th><th scope="col">Fill price</th><th scope="col">Shares</th></tr></thead>
+            <tbody id="live-paper-fills"></tbody>
+          </table>
+        </section>
+      </div>
+    </section>
+    <footer>Market data for private use. Paper orders use virtual funds.</footer>
     <noscript><p>Enable JavaScript to search stocks and see market charts.</p></noscript>
   </main>
 </body>

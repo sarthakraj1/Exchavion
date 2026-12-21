@@ -75,7 +75,14 @@ The dashboard shows exchange status and the last trade time in IST. When finishe
 the server and clear the token with `Remove-Item Env:UPSTOX_ANALYTICS_TOKEN`.
 
 Upstox data is for [private use](https://upstox.com/developer/api-documentation/api-usage-policy/).
-The paper order ticket still uses the simulated ABC and XYZ order books.
+
+In Upstox mode, select an NSE or BSE listing to open its **Paper orders**
+ticket. It uses one local INR account with ₹25,000 of virtual cash and no
+starting positions. A simulated buy uses the best ask and a sell uses the
+best bid, up to the displayed quantity. Market remainders cancel and limit
+remainders can wait for an eligible quote. Closed markets, a disconnected
+stream, or an expired quote block fills. The **Sample quotes** dashboard
+continues to provide a separate account and manually published quotes.
 
 ### Browse Yahoo Finance without an API token
 
