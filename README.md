@@ -3,10 +3,10 @@
 Exchavion is a Java project for exploring how stock exchanges match orders
 and how trading strategies perform with virtual money.
 
-**Current status:** The console application verifies the Java setup, and
-the order model represents market and limit orders with lifecycle tracking.
-Order matching, market data integration, and simulated trade execution are
-planned. Exchavion does not place real trades.
+The basic matching engine simulates limit and market orders, partial fills,
+and cancellation. The console application prints a setup greeting.
+The paper-trading model tracks virtual cash and share positions. Market data
+integration is planned. Exchavion does not place real trades.
 
 ## Run locally
 
@@ -35,8 +35,33 @@ Maven writes generated files to `target/`, which Git ignores.
 mvn test
 ```
 
-The JUnit tests cover order creation, partial and full execution,
-cancellation, and rejection of invalid inputs and state transitions.
+The JUnit tests cover order validation and lifecycle, price-time priority,
+submission and cancellation flows through the public API, and updates to
+virtual cash and positions after a fill.
+
+## Use the matching engine
+
+Each `MatchingEngine` instance manages a single instrument in memory.
+Submit orders through `submit(order)` to receive an immutable list of
+trades in execution order. Use `cancel(orderId)` to cancel a resting order.
+See the [matching engine guide](docs/matching-engine.md) for a Java example
+and the order handling rules.
+
+## Settle paper trades
+
+Create a `PaperLedger` with an opening `PaperAccount` for each trader ID.
+For every fill returned by the matching engine, resolve its order IDs to
+the original orders and call `ledger.settle(trade, buyOrder, sellOrder)`.
+Read the latest account snapshot with `ledger.account(traderId)`.
+
+The ledger settles both sides at the executed price and quantity. If either
+account update fails, both balances and positions are preserved. Repeating
+a settled fill returns `false`. A fill between orders from the same trader
+has zero effect on the account.
+
+Use the ledger from one thread with one matching engine per symbol for its
+lifetime. Settlement runs after matching. Order acceptance and reservation
+of cash and shares are separate from settlement.
 
 ## Roadmap
 

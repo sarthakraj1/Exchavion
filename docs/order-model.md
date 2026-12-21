@@ -37,8 +37,8 @@ This model records order state transitions. It does not perform matching,
 calculate execution prices, validate instrument-specific tick sizes, enforce
 ID uniqueness across orders or reserve cash and holdings.
 
-The matching engine will assign an arrival sequence to determine priority,
-and own cancellation and execution decisions. Concurrent state mutation is
-outside the current model's scope.
+The [matching engine](matching-engine.md) assigns an arrival sequence to
+determine priority and makes cancellation and execution decisions for
+submitted orders. The engine and model are designed for single-threaded use.
 
 Run the order lifecycle and validation tests with `mvn test`.
