@@ -7,6 +7,11 @@ const streaming = marketMode === "upstox";
 const searchForm = document.querySelector("#instrument-search");
 const searchMessage = document.querySelector("#market-search-message");
 const results = document.querySelector("#instrument-results");
+const stockQuery = document.querySelector("#stock-query");
+const stockExchange = document.querySelector("#market-exchange");
+const stockPages = document.querySelector("#market-pages");
+const previousStocks = document.querySelector("#stocks-previous");
+const nextStocks = document.querySelector("#stocks-next");
 const quoteStatus = document.querySelector("#market-status");
 const chartStatus = document.querySelector("#chart-status");
 const heading = document.querySelector("#live-chart-heading");
@@ -37,12 +42,16 @@ let selected;
 let range = historicalOnly ? "1M" : "1D";
 let bars;
 let chartDay;
+let chartStatusBase;
 let chartRequest;
 let quoteTimer;
 let quoteRequest;
 let displayedTradeTime;
 let searchRequest;
 let latestQuote;
+let stockPage;
+let stockTerm = "";
+let pagePriceTimer;
 
 async function getData(path, parameters, signal) {
     const query = new URLSearchParams(parameters);
@@ -52,16 +61,31 @@ async function getData(path, parameters, signal) {
     return data;
 }
 
-async function search(term) {
+async function search(term, offset = 0) {
     searchRequest?.abort();
+    clearTimeout(pagePriceTimer);
     const request = new AbortController();
     searchRequest = request;
     searchMessage.textContent = yahoo ? "Searching NSE, BSE, and U.S. stocks…" : "Searching NSE and BSE…";
     try {
-        const matches = await getData("instruments", { q: term }, request.signal);
+        const response = streaming
+            ? await getData("catalog", { q: term, exchange: stockExchange.value, offset }, request.signal)
+            : await getData("instruments", { q: term }, request.signal);
         if (searchRequest !== request) return;
+        const matches = streaming ? response.instruments : response;
         searchMessage.textContent = matches.length ? "" : "No matching stocks.";
+        if (streaming) {
+            stockPage = response;
+            stockTerm = term;
+            const end = response.offset + matches.length;
+            if (matches.length) searchMessage.textContent = `${response.offset + 1}–${end} of ${response.total} listings`;
+            stockPages.hidden = response.total <= response.pageSize;
+            previousStocks.disabled = response.offset === 0;
+            nextStocks.disabled = end >= response.total;
+        }
         results.replaceChildren();
+        results.scrollTop = 0;
+        const rowPrices = new Map();
         for (const instrument of matches) {
             const item = document.createElement("li");
             const button = document.createElement("button");
@@ -72,13 +96,39 @@ async function search(term) {
             const name = document.createElement("small");
             name.textContent = instrument.name;
             button.append(ticker, name);
+            if (streaming) {
+                const lastPrice = document.createElement("span");
+                lastPrice.className = "stock-row-price";
+                button.append(lastPrice);
+                rowPrices.set(instrument.key, lastPrice);
+            }
             button.addEventListener("click", () => selectInstrument(instrument, button));
             item.append(button);
             results.append(item);
         }
-        if (!selected && matches.length) selectInstrument(matches[0], results.querySelector("button"));
+        if (rowPrices.size) refreshPagePrices(request, rowPrices);
+        if (!streaming && !selected && matches.length) selectInstrument(matches[0], results.querySelector("button"));
     } catch (error) {
         if (!request.signal.aborted) searchMessage.textContent = error.message;
+    }
+}
+
+async function refreshPagePrices(request, rowPrices) {
+    try {
+        if (document.hidden) return;
+        const prices = await getData("prices", { keys: [...rowPrices.keys()].join(",") }, request.signal);
+        if (searchRequest !== request) return;
+        for (const [key, label] of rowPrices) {
+            label.textContent = prices[key] == null ? "" : currency.format(prices[key]);
+        }
+    } catch (error) {
+        if (!request.signal.aborted) {
+            for (const label of rowPrices.values()) label.textContent = "";
+        }
+    } finally {
+        if (!request.signal.aborted && searchRequest === request) {
+            pagePriceTimer = setTimeout(() => refreshPagePrices(request, rowPrices), 30_000);
+        }
     }
 }
 
@@ -113,6 +163,7 @@ async function loadChart(refresh = false) {
     const axis = historicalOnly ? "day" : ranges[range].axis;
     if (!refresh) {
         bars = null;
+        chartStatusBase = "";
         displayedTradeTime = null;
         chart.setSeries([], axis);
         chartStatus.textContent = "Loading candles…";
@@ -129,9 +180,11 @@ async function loadChart(refresh = false) {
         const inUsd = yahoo && history.quote.currency === "USD";
         const marketTime = inUsd ? "USD · ET" : "IST";
         if (yahoo) chart.setFormatting(inUsd ? usd : currency, inUsd ? usZone : indiaZone);
-        chartStatus.textContent = bars.length
+        chartStatusBase = bars.length
             ? `${ranges[range].label} · ${marketTime}${range === "1D" && chartDay ? " · Session " + chartDay : ""}`
             : "No candles for this range.";
+        if (history.yahooFallback) chartStatusBase += " · Recent candles from Yahoo Finance";
+        showChartStatus();
         chart.setSeries(bars, axis, !refresh);
         if (yahoo) showYahooQuote(instrument, history.quote);
         else if (latestQuote) updateCandle(latestQuote);
@@ -183,6 +236,7 @@ async function pollQuote(instrument) {
         latestQuote = quote;
         showQuote(quote);
         updateCandle(quote);
+        showChartStatus();
     } catch (error) {
         if (!request.signal.aborted) quoteStatus.textContent = error.message;
     } finally {
@@ -216,20 +270,30 @@ function showChange(percent) {
     change.classList.toggle("sell", percent < 0);
 }
 
+function indianSession(timestamp) {
+    return new Date(timestamp + 330 * 60_000).toISOString().slice(0, 10);
+}
+
+function showChartStatus() {
+    if (!chartStatusBase) return;
+    const tradeTime = latestQuote?.lastTradeTime;
+    const behind = streaming && tradeTime && (!chartDay || indianSession(tradeTime) > chartDay);
+    const note = behind ? ` · Candles for ${indianSession(tradeTime)} are unavailable` : "";
+    chartStatus.textContent = chartStatusBase + note;
+}
+
 function updateCandle(quote) {
     if (!bars || !quote.connected || quote.status !== "NORMAL_OPEN" || quote.price == null || !quote.lastTradeTime
             || quote.lastTradeTime === displayedTradeTime) return;
-    const offset = 330 * 60_000;
-    const indiaDate = new Date(quote.lastTradeTime + offset).toISOString().slice(0, 10);
+    const indiaDate = indianSession(quote.lastTradeTime);
     const midnight = Date.parse(`${indiaDate}T00:00:00+05:30`);
     const open = midnight + (9 * 60 + 15) * 60_000;
     const period = ranges[range].minutes * 60_000;
     const timestamp = range === "1M" ? midnight : open + Math.floor((quote.lastTradeTime - open) / period) * period;
     if (range === "1D" && chartDay !== indiaDate) {
-        if (indiaDate < chartDay) return;
+        if (chartDay && indiaDate < chartDay) return;
         bars = [];
-        chartDay = indiaDate;
-        chartStatus.textContent = `15-minute candles · IST · Session ${chartDay}`;
+        chartStatusBase = `15-minute candles · IST · Session ${indiaDate}`;
     }
     const last = bars.at(-1);
     if (last && timestamp < last.timestamp) return;
@@ -241,6 +305,7 @@ function updateCandle(quote) {
         bars.push({ timestamp, open: quote.price, high: quote.price, low: quote.price, close: quote.price });
     }
     displayedTradeTime = quote.lastTradeTime;
+    if (!chartDay || indiaDate > chartDay) chartDay = indiaDate;
     chart.setSeries(bars, ranges[range].axis, false);
 }
 
@@ -257,10 +322,18 @@ for (const button of rangeButtons) {
 
 searchForm.addEventListener("submit", event => {
     event.preventDefault();
-    search(document.querySelector("#stock-query").value);
+    search(stockQuery.value);
 });
-if (streaming || yahoo) {
-    search(document.querySelector("#stock-query").value);
+if (streaming) {
+    document.querySelector("#market-exchange-label").hidden = false;
+    stockQuery.value = "";
+    stockQuery.required = false;
+    stockExchange.addEventListener("change", () => search(stockQuery.value));
+    previousStocks.addEventListener("click", () => search(stockTerm, stockPage.offset - stockPage.pageSize));
+    nextStocks.addEventListener("click", () => search(stockTerm, stockPage.offset + stockPage.pageSize));
+    search("");
+} else if (yahoo) {
+    search(stockQuery.value);
 } else if (historicalOnly) {
     quoteStatus.textContent = "Fincrux · Historical daily prices";
 } else {

@@ -3,6 +3,7 @@ package com.exchavion.paper;
 import com.exchavion.model.OrderSide;
 
 import java.text.NumberFormat;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -15,18 +16,18 @@ final class SampleQuoteView {
     private final NumberFormat currency = NumberFormat.getCurrencyInstance(INDIA);
     private final NumberFormat integer = NumberFormat.getIntegerInstance(INDIA);
     private final QuotedPaperTrading trading;
-    private final String symbol;
+    private final List<String> symbols;
     private final String token;
     private final String template;
 
-    SampleQuoteView(QuotedPaperTrading trading, String symbol, String token, String template) {
+    SampleQuoteView(QuotedPaperTrading trading, List<String> symbols, String token, String template) {
         this.trading = trading;
-        this.symbol = symbol;
+        this.symbols = symbols;
         this.token = token;
         this.template = template;
     }
 
-    String render(String notice, boolean error, Map<String, String> orderForm, Map<String, String> quoteForm) {
+    String render(String symbol, String notice, boolean error, Map<String, String> orderForm, Map<String, String> quoteForm) {
         var account = trading.account();
         var depth = trading.quoteDepth(symbol);
         var status = trading.quoteStatus(symbol);
@@ -45,13 +46,23 @@ final class SampleQuoteView {
                 field(quoteForm, "askPrice", price(ask)), field(quoteForm, "askShares", shares(ask)),
                 checked(orderForm, "side", "BUY", "BUY"), checked(orderForm, "side", "SELL", "BUY"),
                 checked(orderForm, "type", "LIMIT", "LIMIT"), checked(orderForm, "type", "MARKET", "LIMIT"),
-                field(orderForm, "quantity", "10"), field(orderForm, "price", price(ask)), openOrders(), fills(),
+                field(orderForm, "quantity", "10"), field(orderForm, "price", price(ask)), openOrders(symbol), fills(symbol),
                 depth.timeToExpiry().toMillis(), status.description, status.name(),
                 connected ? "disconnect" : "reconnect", connected ? "Disconnect feed" : "Reconnect feed",
-                open ? "close" : "open", open ? "Close market" : "Open market");
+                open ? "close" : "open", open ? "Close market" : "Open market", escape(symbol), symbolLinks(symbol));
     }
 
-    private String openOrders() {
+    private String symbolLinks(String selected) {
+        var links = new StringBuilder();
+        for (String symbol : symbols) {
+            links.append("<a href=\"/sample-quotes?symbol=").append(escape(symbol)).append("\"");
+            if (symbol.equals(selected)) links.append(" aria-current=\"page\"");
+            links.append(">").append(escape(symbol)).append("</a>");
+        }
+        return links.toString();
+    }
+
+    private String openOrders(String symbol) {
         var orders = trading.openOrders(symbol);
         if (orders.isEmpty()) return "<tr><td colspan=\"5\" class=\"empty\">No open orders</td></tr>";
         var rows = new StringBuilder();
@@ -61,17 +72,18 @@ final class SampleQuoteView {
                     <tr><th scope="row">%s</th><td>%s</td><td>%s</td><td>%s</td>
                     <td><form method="post" action="/sample-quotes/cancel">
                       <input type="hidden" name="token" value="%s">
+                      <input type="hidden" name="symbol" value="%s">
                       <input type="hidden" name="id" value="%s">
                       <button class="cancel" aria-label="Cancel order %s">Cancel</button>
                     </form></td></tr>
                     """.formatted(id, side(order.side()), currency.format(order.price()),
-                    integer.format(order.remaining()), token, id, id));
+                    integer.format(order.remaining()), token, escape(symbol), id, id));
         }
         return rows.toString();
     }
 
-    private String fills() {
-        var fills = trading.fills();
+    private String fills(String symbol) {
+        var fills = trading.fills().stream().filter(fill -> fill.trade().symbol().equals(symbol)).toList();
         if (fills.isEmpty()) return "<tr><td colspan=\"4\" class=\"empty\">No fills yet</td></tr>";
         var rows = new StringBuilder();
         for (var fill : fills.reversed()) {

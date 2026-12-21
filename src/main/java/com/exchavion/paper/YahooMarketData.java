@@ -68,14 +68,22 @@ final class YahooMarketData {
     }
 
     Chart chart(String key, String range) throws IOException, InterruptedException {
+        return chart(key, range, false);
+    }
+
+    Chart recentIntraday(String key) throws IOException, InterruptedException {
+        return chart(key, "1D", true);
+    }
+
+    private Chart chart(String key, String range, boolean recentSessions) throws IOException, InterruptedException {
         if (!supportedTicker(key)) throw new IllegalArgumentException("Select a supported stock");
         String parameters = switch (range) {
-            case "1D" -> "range=1d&interval=15m";
+            case "1D" -> recentSessions ? "range=5d&interval=15m" : "range=1d&interval=15m";
             case "1W" -> "range=5d&interval=60m";
             case "1M" -> "range=1mo&interval=1d";
             default -> throw new IllegalArgumentException("Choose 1D, 1W, or 1M");
         };
-        var request = new ChartRequest(key, range);
+        var request = new ChartRequest(key, recentSessions ? "5D_INTRADAY" : range);
         var cached = charts.get(request);
         if (cached != null && System.nanoTime() - cached.fetchedAt() < CACHE_TTL.toNanos()) return cached.chart();
 

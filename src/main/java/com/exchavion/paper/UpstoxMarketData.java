@@ -28,17 +28,20 @@ import java.util.stream.StreamSupport;
 final class UpstoxMarketData {
     record Instrument(String key, String exchange, String symbol, String name) {}
     record Candle(long timestamp, BigDecimal open, BigDecimal high, BigDecimal low, BigDecimal close) {}
-    record Chart(List<Candle> candles, String interval, String sessionDate) {}
+    record Chart(List<Candle> candles, String interval, String sessionDate, boolean yahooFallback) {}
     private record ChartRequest(String key, String range) {}
     private record CachedChart(Chart chart, long expiresAt) {}
 
     static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private static final URI API = URI.create("https://api.upstox.com/");
+    private static final URI INSTRUMENT_CATALOG = URI.create("https://assets.upstox.com/market-quote/instruments/exchange/");
     private static final Duration TIMEOUT = Duration.ofSeconds(8);
 
     private final String token;
     private final URI api;
     private final Clock clock;
+    private final UpstoxInstrumentCatalog catalog;
+    private final YahooMarketData chartFallback;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
     private final UpstoxQuoteStream stream = new UpstoxQuoteStream(http, this::authorizeStream);
     private final LinkedHashMap<String, Instrument> instruments = new LinkedHashMap<>();
@@ -49,9 +52,35 @@ final class UpstoxMarketData {
     }
 
     UpstoxMarketData(String token, URI api, Clock clock) {
+        this(token, api, clock, INSTRUMENT_CATALOG, new YahooMarketData());
+    }
+
+    UpstoxMarketData(String token, URI api, Clock clock, URI catalogUri, YahooMarketData chartFallback) {
         this.token = token;
         this.api = api;
         this.clock = clock;
+        catalog = new UpstoxInstrumentCatalog(http, catalogUri, clock);
+        this.chartFallback = chartFallback;
+    }
+
+    UpstoxInstrumentCatalog.Page browse(String exchange, String term, int offset) throws IOException, InterruptedException {
+        return catalog.browse(exchange, term, offset);
+    }
+
+    Map<String, BigDecimal> lastPrices(List<String> keys) throws IOException, InterruptedException {
+        if (keys.isEmpty() || keys.size() > 50) throw new IllegalArgumentException("Choose up to 50 stocks");
+        keys.forEach(this::requireInstrument);
+        String encoded = URLEncoder.encode(String.join(",", keys), StandardCharsets.UTF_8);
+        var prices = new LinkedHashMap<String, BigDecimal>();
+        for (var entry : data("market-quote/ltp?instrument_key=" + encoded).entrySet()) {
+            var row = entry.getValue().getAsJsonObject();
+            String key = text(row, "instrument_token");
+            if (keys.contains(key) && !text(row, "last_price").isBlank()) {
+                BigDecimal price = row.get("last_price").getAsBigDecimal();
+                if (price.signum() > 0) prices.put(key, price);
+            }
+        }
+        return prices;
     }
 
     List<Instrument> search(String term) throws IOException, InterruptedException {
@@ -100,19 +129,17 @@ final class UpstoxMarketData {
         String encoded = URLEncoder.encode(key, StandardCharsets.UTF_8);
         var candles = new TreeMap<Long, Candle>();
         readCandles(data("historical-candle/intraday/" + encoded + "/" + interval), candles);
-        LocalDate chartDay = today;
-        if (!range.equals("1D") || candles.isEmpty()) {
-            LocalDate until = today.minusDays(1);
+        if (!range.equals("1D") || candles.isEmpty() || !sessionDate(candles.lastKey()).equals(today)) {
             LocalDate from = range.equals("1M") ? today.minusMonths(1) : today.minusDays(7);
-            readCandles(data("historical-candle/" + encoded + "/" + interval + "/" + until + "/" + from), candles);
-            if (range.equals("1D") && !candles.isEmpty()) {
-                chartDay = Instant.ofEpochMilli(candles.lastKey()).atZone(INDIA).toLocalDate();
-                LocalDate lastSession = chartDay;
-                candles.values().removeIf(candle ->
-                        !Instant.ofEpochMilli(candle.timestamp()).atZone(INDIA).toLocalDate().equals(lastSession));
-            }
+            readCandles(data("historical-candle/" + encoded + "/" + interval + "/" + today + "/" + from), candles);
         }
-        var result = new Chart(List.copyOf(candles.values()), interval, chartDay.toString());
+        boolean yahooFallback = fillMissingSessions(key, encoded, range, today, candles);
+        LocalDate latestSession = candles.isEmpty() ? null : sessionDate(candles.lastKey());
+        if (range.equals("1D") && latestSession != null) {
+            candles.values().removeIf(candle -> !sessionDate(candle.timestamp()).equals(latestSession));
+        }
+        var result = new Chart(List.copyOf(candles.values()), interval,
+                latestSession == null ? null : latestSession.toString(), yahooFallback);
         if (charts.size() >= 96) {
             charts.pollFirstEntry();
         }
@@ -120,8 +147,63 @@ final class UpstoxMarketData {
         return result;
     }
 
+    private boolean fillMissingSessions(String key, String encoded, String range, LocalDate today,
+                                        TreeMap<Long, Candle> candles) throws InterruptedException {
+        LocalDate latestCandle = candles.isEmpty() ? LocalDate.MIN : sessionDate(candles.lastKey());
+        if (!latestCandle.isBefore(today)) return false;
+        try {
+            Candle daily = latestDailyCandle(key, encoded);
+            if (daily == null) return false;
+            LocalDate latestTradeSession = sessionDate(daily.timestamp());
+            if (!latestTradeSession.isAfter(latestCandle) || latestTradeSession.isAfter(today)) return false;
+            if (range.equals("1M")) {
+                candles.putIfAbsent(daily.timestamp(), daily);
+                return false;
+            }
+
+            Instrument instrument = instruments.get(key);
+            if (instrument == null) instrument = catalog.instrument(key);
+            String yahooKey = instrument.symbol() + (instrument.exchange().equals("NSE") ? ".NS" : ".BO");
+            var supplemental = range.equals("1D") ? chartFallback.recentIntraday(yahooKey)
+                    : chartFallback.chart(yahooKey, range);
+            boolean added = false;
+            for (Candle candle : supplemental.candles()) {
+                LocalDate date = sessionDate(candle.timestamp());
+                if (date.isAfter(latestCandle) && !date.isAfter(latestTradeSession)) {
+                    candles.put(candle.timestamp(), candle);
+                    added = true;
+                }
+            }
+            return added;
+        } catch (IOException | IllegalArgumentException | com.google.gson.JsonParseException ex) {
+            // Keep confirmed Upstox candles if a supplemental source is unavailable.
+            return false;
+        }
+    }
+
+    private Candle latestDailyCandle(String key, String encoded) throws IOException, InterruptedException {
+        var quotes = data("market-quote/ohlc?instrument_key=" + encoded + "&interval=1d");
+        for (var entry : quotes.entrySet()) {
+            var quote = entry.getValue().getAsJsonObject();
+            if (!key.equals(text(quote, "instrument_token")) || !quote.has("live_ohlc") || quote.get("live_ohlc").isJsonNull()) {
+                continue;
+            }
+            var row = quote.getAsJsonObject("live_ohlc");
+            long timestamp = row.get("ts").getAsLong();
+            if (timestamp <= 0) return null;
+            return new Candle(sessionDate(timestamp).atStartOfDay(INDIA).toInstant().toEpochMilli(),
+                    row.get("open").getAsBigDecimal(), row.get("high").getAsBigDecimal(),
+                    row.get("low").getAsBigDecimal(), row.get("close").getAsBigDecimal());
+        }
+        return null;
+    }
+
+    private static LocalDate sessionDate(long timestamp) {
+        return Instant.ofEpochMilli(timestamp).atZone(INDIA).toLocalDate();
+    }
+
     private void requireInstrument(String key) {
-        if (!instruments.containsKey(key)) {
+        if (!instruments.containsKey(key) && !catalog.contains(key)) {
             throw new IllegalArgumentException("Select an NSE or BSE stock from the search results");
         }
     }
@@ -169,7 +251,7 @@ final class UpstoxMarketData {
         }
     }
 
-    private static String text(JsonObject object, String key) {
+    static String text(JsonObject object, String key) {
         return object.has(key) && !object.get(key).isJsonNull() ? object.get(key).getAsString() : "";
     }
 }

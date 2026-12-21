@@ -28,7 +28,6 @@ public final class PaperDashboard {
     private static final List<String> SYMBOLS = List.of("ABC", "XYZ");
     private static final String TRADER = "demo";
     private static final String MAKER = "demo-liquidity";
-    private static final String SAMPLE_SYMBOL = "ABC";
     private static final String SAMPLE_PATH = "/sample-quotes";
     private static final int FORM_LIMIT = 4096;
     private static final PaperAccount OPENING_ACCOUNT =
@@ -60,11 +59,14 @@ public final class PaperDashboard {
         marketPage = resource("market.html");
         this.sampleClock = sampleClock;
         sampleTrading = new QuotedPaperTrading(TRADER,
-                new PaperAccount(new BigDecimal("25000.00"), Map.of(SAMPLE_SYMBOL, 20L)), sampleClock);
-        sampleView = new SampleQuoteView(sampleTrading, SAMPLE_SYMBOL, token, resource("sample-quotes.html"));
-        sampleTrading.updateQuote(new QuotedPaperTrading.Quote(SAMPLE_SYMBOL, sampleClock.instant(),
+                new PaperAccount(new BigDecimal("25000.00"), Map.of("ABC", 20L, "XYZ", 10L)), sampleClock);
+        sampleView = new SampleQuoteView(sampleTrading, SYMBOLS, token, resource("sample-quotes.html"));
+        sampleTrading.updateQuote(new QuotedPaperTrading.Quote("ABC", sampleClock.instant(),
                 new QuotedPaperTrading.Level(new BigDecimal("99.00"), 6),
                 new QuotedPaperTrading.Level(new BigDecimal("100.00"), 6)));
+        sampleTrading.updateQuote(new QuotedPaperTrading.Quote("XYZ", sampleClock.instant(),
+                new QuotedPaperTrading.Level(new BigDecimal("49.00"), 6),
+                new QuotedPaperTrading.Level(new BigDecimal("50.00"), 6)));
         assets = Map.of(
                 "/dashboard.css", resource("dashboard.css"),
                 "/dashboard.js", resource("dashboard.js"),
@@ -143,7 +145,8 @@ public final class PaperDashboard {
                     }
                     String notice = query.getOrDefault("notice", "");
                     if (path.equals(SAMPLE_PATH)) {
-                        send(exchange, 200, "text/html", sampleView.render(notice, false, Map.of(), Map.of()));
+                        send(exchange, 200, "text/html",
+                                sampleView.render(selected(query.get("symbol")), notice, false, Map.of(), Map.of()));
                     } else {
                         render(exchange, 200, selected(query.get("symbol")), notice, false, Map.of());
                     }
@@ -166,7 +169,8 @@ public final class PaperDashboard {
                         methodNotAllowed(exchange, "GET");
                     }
                 }
-                case "/market/instruments", "/market/chart", "/market/quote" -> marketRequest(exchange, method, path);
+                case "/market/instruments", "/market/catalog", "/market/prices", "/market/chart", "/market/quote" ->
+                        marketRequest(exchange, method, path);
                 case "/orders", "/cancel" -> {
                     if (method.equals("POST")) {
                         changeOrder(exchange, path);
@@ -200,12 +204,19 @@ public final class PaperDashboard {
             sendJson(exchange, 404, Map.of("error", "Fincrux mode provides historical candles."));
             return;
         }
+        if (marketData == null && (path.equals("/market/catalog") || path.equals("/market/prices"))) {
+            sendJson(exchange, 404, Map.of("error", "The exchange stock browser requires Upstox."));
+            return;
+        }
         try {
             Map<String, String> query = fields(exchange.getRequestURI().getRawQuery());
             String key = query.getOrDefault("key", "");
             String term = query.getOrDefault("q", "");
             String range = query.getOrDefault("range", "1D");
             Object response = switch (path) {
+                case "/market/catalog" -> marketData.browse(query.getOrDefault("exchange", "ALL"), term,
+                        Integer.parseInt(query.getOrDefault("offset", "0")));
+                case "/market/prices" -> marketData.lastPrices(List.of(query.getOrDefault("keys", "").split(",", -1)));
                 case "/market/instruments" -> marketData != null ? marketData.search(term)
                         : marketHistory != null ? marketHistory.search(term) : yahooData.search(term);
                 case "/market/chart" -> marketData != null ? marketData.chart(key, range)
@@ -294,26 +305,31 @@ public final class PaperDashboard {
         if (form == null) {
             return;
         }
+        String requestedSymbol = form.getOrDefault("symbol", SYMBOLS.getFirst());
+        String symbol = selected(requestedSymbol);
         String notice;
         try {
+            if (!symbol.equals(requestedSymbol)) {
+                throw new IllegalArgumentException("Choose a sample stock");
+            }
             switch (path) {
                 case "/sample-quotes/orders" -> {
-                    Order order = parseOrder(form, "Q-" + nextSampleOrderId, SAMPLE_SYMBOL);
+                    Order order = parseOrder(form, "Q-" + nextSampleOrderId, symbol);
                     List<Trade> fills = sampleTrading.submit(order);
                     nextSampleOrderId++;
                     notice = orderNotice(order, fills);
                 }
                 case "/sample-quotes/publish" -> {
                     Instant receivedAt = sampleClock.instant();
-                    var status = sampleTrading.quoteStatus(SAMPLE_SYMBOL);
+                    var status = sampleTrading.quoteStatus(symbol);
                     if (status == QuotedPaperTrading.QuoteStatus.FEED_DISCONNECTED
                             || status == QuotedPaperTrading.QuoteStatus.MARKET_CLOSED) {
                         throw new IllegalStateException(status.description + ". Quotes cannot be published.");
                     }
-                    var quote = new QuotedPaperTrading.Quote(SAMPLE_SYMBOL, receivedAt,
+                    var quote = new QuotedPaperTrading.Quote(symbol, receivedAt,
                             sampleLevel(form, "bid"), sampleLevel(form, "ask"));
                     List<Trade> fills = sampleTrading.updateQuote(quote);
-                    if (sampleTrading.quoteDepth(SAMPLE_SYMBOL).quote() != quote) {
+                    if (sampleTrading.quoteDepth(symbol).quote() != quote) {
                         throw new IllegalStateException("Publish a newer quote. Try again.");
                     }
                     notice = fills.isEmpty() ? "Sample quote published."
@@ -322,7 +338,7 @@ public final class PaperDashboard {
                 }
                 case "/sample-quotes/cancel" -> {
                     String id = form.get("id");
-                    if (!sampleTrading.cancel(SAMPLE_SYMBOL, id)) {
+                    if (!sampleTrading.cancel(symbol, id)) {
                         throw new IllegalStateException("That order is no longer open");
                     }
                     notice = "Order " + id + " cancelled.";
@@ -331,8 +347,8 @@ public final class PaperDashboard {
                     switch (form.getOrDefault("action", "")) {
                         case "disconnect" -> sampleTrading.setFeedConnected(false);
                         case "reconnect" -> sampleTrading.setFeedConnected(true);
-                        case "close" -> sampleTrading.setMarketOpen(SAMPLE_SYMBOL, false);
-                        case "open" -> sampleTrading.setMarketOpen(SAMPLE_SYMBOL, true);
+                        case "close" -> sampleTrading.setMarketOpen(symbol, false);
+                        case "open" -> sampleTrading.setMarketOpen(symbol, true);
                         default -> throw new IllegalArgumentException("Unknown sample feed or market action");
                     }
                     notice = "";
@@ -342,10 +358,10 @@ public final class PaperDashboard {
         } catch (IllegalArgumentException | IllegalStateException ex) {
             Map<String, String> orderForm = path.endsWith("/orders") ? form : Map.of();
             Map<String, String> quoteForm = path.endsWith("/publish") ? form : Map.of();
-            send(exchange, 422, "text/html", sampleView.render(ex.getMessage(), true, orderForm, quoteForm));
+            send(exchange, 422, "text/html", sampleView.render(symbol, ex.getMessage(), true, orderForm, quoteForm));
             return;
         }
-        redirect(exchange, SAMPLE_PATH + "?notice=", notice);
+        redirect(exchange, SAMPLE_PATH + "?symbol=" + symbol + "&notice=", notice);
     }
 
     private static QuotedPaperTrading.Level sampleLevel(Map<String, String> form, String side) {

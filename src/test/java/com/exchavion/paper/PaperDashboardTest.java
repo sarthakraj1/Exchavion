@@ -213,6 +213,46 @@ class PaperDashboardTest {
         }
     }
 
+    @Test
+    void sampleStocksShareBuyingPowerAndKeepSeparateQuotesAndPositions() throws Exception {
+        var now = new AtomicReference<>(Instant.EPOCH);
+        var server = PaperDashboard.start(0, null, null, now::get);
+        try (var client = HttpClient.newHttpClient()) {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            String path = base + "/sample-quotes";
+            String auth = "token=" + token(get(client, path).body());
+            String xyzBuy = auth + "&symbol=XYZ&side=BUY&type=MARKET&quantity=6";
+
+            String reserved = submitAndRead(client, base, "/sample-quotes/orders",
+                    auth + "&symbol=ABC&side=BUY&type=LIMIT&quantity=250&price=99");
+            assertTrue(reserved.contains("Order Q-1 is open."));
+            assertTrue(reserved.contains("id=\"sample-reserved\">₹24,750.00"));
+            String xyz = get(client, path + "?symbol=XYZ").body();
+            assertTrue(xyz.contains("symbol=XYZ\" aria-current=\"page\""));
+            assertTrue(xyz.contains("XYZ shares held"));
+            assertTrue(xyz.contains("id=\"sample-available\">₹250.00"));
+            assertTrue(xyz.contains("No open orders"));
+            var blocked = post(client, path + "/orders", xyzBuy);
+            assertEquals(422, blocked.statusCode());
+            assertTrue(blocked.body().contains("Insufficient available cash"));
+            assertTrue(blocked.body().contains("XYZ shares held"));
+
+            String cancelled = submitAndRead(client, base, "/sample-quotes/cancel",
+                    auth + "&symbol=ABC&id=Q-1");
+            assertTrue(cancelled.contains("id=\"sample-available\">₹25,000.00"));
+            String filled = submitAndRead(client, base, "/sample-quotes/orders", xyzBuy);
+            assertTrue(filled.contains("XYZ shares held"));
+            assertTrue(filled.contains("id=\"sample-holdings\">16"));
+            assertTrue(filled.contains("<td>₹50.00</td><td>6</td>"));
+            String abc = get(client, path + "?symbol=ABC").body();
+            assertTrue(abc.contains("id=\"sample-holdings\">20"));
+            assertTrue(abc.contains("id=\"sample-available\">₹24,700.00"));
+            assertTrue(abc.contains("No fills yet"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static String token(String page) {
         var field = TOKEN_FIELD.matcher(page);
         assertTrue(field.find());

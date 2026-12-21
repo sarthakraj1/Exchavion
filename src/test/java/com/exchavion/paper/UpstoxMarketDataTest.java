@@ -6,12 +6,15 @@ import com.upstox.marketdatafeederv3udapi.rpc.proto.MarketDataFeedV3;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.zip.GZIPOutputStream;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -69,9 +72,80 @@ class UpstoxMarketDataTest {
                     "Bearer fixture-token /v2/instruments/search?query=Test+Company&exchanges=NSE,BSE&segments=EQ&records=30",
                     "Bearer fixture-token /v3/historical-candle/intraday/BSE_EQ%7CINE123A01010/minutes/15",
                     "Bearer fixture-token /v3/historical-candle/intraday/NSE_EQ%7CINE123A01010/hours/1",
-                    "Bearer fixture-token /v3/historical-candle/NSE_EQ%7CINE123A01010/hours/1/2026-12-20/2026-12-14"),
+                    "Bearer fixture-token /v3/historical-candle/NSE_EQ%7CINE123A01010/hours/1/2026-12-21/2026-12-14"),
                     requests);
             assertThrows(IllegalArgumentException.class, () -> data.chart("NSE_FO|123", "1D"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void browsesBothExchangesAndRepairsTheLatestSessionWhenUpstoxHistoryLags() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                String path = exchange.getRequestURI().getPath();
+                if (path.endsWith(".json.gz")) {
+                    assertNull(exchange.getRequestHeaders().getFirst("Authorization"));
+                    String market = path.substring(1, 4);
+                    exchange.sendResponseHeaders(200, 0);
+                    try (var gzip = new GZIPOutputStream(exchange.getResponseBody())) {
+                        gzip.write("""
+                                [{"instrument_key":"%s_EQ|INE123A01010","trading_symbol":"TEST","name":"Test Company"},
+                                 {"instrument_key":"%s_EQ|INE423A07591","trading_symbol":"TEST-BOND","name":"Test Bond"}]
+                                """.formatted(market, market).getBytes(StandardCharsets.UTF_8));
+                    }
+                } else if (path.endsWith("/ltp")) {
+                    answer(exchange, """
+                            {"status":"success","data":{"NSE_EQ:TEST":{
+                              "instrument_token":"NSE_EQ|INE123A01010","last_price":124}}}
+                            """);
+                } else if (path.endsWith("/ohlc")) {
+                    answer(exchange, """
+                            {"status":"success","data":{"NSE_EQ:TEST":{"instrument_token":"NSE_EQ|INE123A01010",
+                              "live_ohlc":{"ts":1797791400000,"open":120,"high":125,"low":119,"close":124}}}}
+                            """);
+                } else if (path.contains("intraday")) {
+                    answer(exchange, """
+                            {"status":"success","data":{"candles":[]}}
+                            """);
+                } else if (path.startsWith("/v8/")) {
+                    answer(exchange, """
+                            {"chart":{"result":[{
+                              "meta":{"symbol":"TEST.NS","currency":"INR"},
+                              "timestamp":[1797824700],
+                              "indicators":{"quote":[{"open":[120],"high":[125],"low":[119],"close":[124]}]}
+                            }]}}
+                            """);
+                } else {
+                    answer(exchange, """
+                            {"status":"success","data":{"candles":[["2026-12-18T09:15:00+05:30",118,120,117,119,10]]}}
+                            """);
+                }
+            }
+        });
+        server.start();
+        try {
+            URI base = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/");
+            var nextDay = Clock.fixed(Instant.parse("2026-12-21T19:00:00Z"), UpstoxMarketData.INDIA);
+            var data = new UpstoxMarketData("fixture-token", base, nextDay, base, new YahooMarketData(base));
+            var all = data.browse("ALL", "", 0);
+            assertEquals(List.of("BSE", "NSE"), all.instruments().stream().map(UpstoxMarketData.Instrument::exchange).toList());
+            assertEquals(2, all.total());
+            assertEquals(1, data.browse("BSE", "test company", 0).total());
+            assertTrue(data.browse("ALL", "", 50).instruments().isEmpty());
+
+            String nse = all.instruments().getLast().key();
+            assertEquals(Map.of(nse, new BigDecimal("124")), data.lastPrices(List.of(nse)));
+            var oneDay = data.chart(nse, "1D");
+            assertEquals("2026-12-21", oneDay.sessionDate());
+            assertEquals(1, oneDay.candles().size());
+            assertTrue(oneDay.yahooFallback());
+            var month = data.chart(nse, "1M");
+            assertEquals("2026-12-21", month.sessionDate());
+            assertEquals(2, month.candles().size());
+            assertFalse(month.yahooFallback());
         } finally {
             server.stop(0);
         }

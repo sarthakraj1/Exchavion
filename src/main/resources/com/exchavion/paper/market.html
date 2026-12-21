@@ -26,6 +26,13 @@
       <aside class="panel market-search">
         <div class="panel-heading"><h2>Find a stock</h2></div>
         <form class="market-search-form" id="instrument-search">
+          <label id="market-exchange-label" hidden>Exchange
+            <select id="market-exchange">
+              <option value="ALL">NSE &amp; BSE</option>
+              <option value="NSE">NSE</option>
+              <option value="BSE">BSE</option>
+            </select>
+          </label>
           <label for="stock-query">Company or ticker</label>
           <div>
             <input id="stock-query" name="q" type="search" maxlength="50" value="Reliance Industries" required>
@@ -34,6 +41,10 @@
         </form>
         <p id="market-search-message" role="status"></p>
         <ul id="instrument-results" aria-label="Stock results"></ul>
+        <div class="market-pages" id="market-pages" hidden>
+          <button id="stocks-previous" type="button">Previous</button>
+          <button id="stocks-next" type="button">Next</button>
+        </div>
       </aside>
       <section class="panel chart-panel" aria-labelledby="live-chart-heading">
         <div class="chart-header">

@@ -20,19 +20,21 @@
   </header>
   <main class="shell">
     <div class="page-heading"><h1>Sample Quotes</h1></div>
+    <nav class="market-nav" aria-label="Sample stocks">%28$s</nav>
     <dl class="balances sample-balances">
       <div><dt>Virtual cash</dt><dd id="sample-cash">%1$s</dd></div>
       <div><dt>Reserved cash</dt><dd id="sample-reserved">%2$s</dd></div>
       <div class="available"><dt>Available to spend</dt><dd id="sample-available">%3$s</dd></div>
-      <div><dt>ABC shares held</dt><dd id="sample-holdings">%4$s</dd></div>
+      <div><dt>%27$s shares held</dt><dd id="sample-holdings">%4$s</dd></div>
     </dl>
     %5$s
     <div class="sample-grid">
       <section class="panel" aria-labelledby="sample-book-heading">
-        <div class="panel-heading"><h2 id="sample-book-heading">Current quote</h2><span class="symbol">ABC</span></div>
+        <div class="panel-heading"><h2 id="sample-book-heading">Current quote</h2><span class="symbol">%27$s</span></div>
         <p class="sample-help sample-quote-status" id="sample-quote-status" data-status="%22$s" data-remaining-ms="%20$s">%21$s</p>
         <form action="/sample-quotes/state" method="post" class="sample-controls">
           <input type="hidden" name="token" value="%7$s">
+          <input type="hidden" name="symbol" value="%27$s">
           <button class="cancel" name="action" value="%23$s">%24$s</button>
           <button class="cancel" name="action" value="%25$s">%26$s</button>
         </form>
@@ -42,6 +44,7 @@
         </table>
         <form action="/sample-quotes/publish" method="post" class="ticket-form">
           <input type="hidden" name="token" value="%7$s">
+          <input type="hidden" name="symbol" value="%27$s">
           <div class="fields">
             <label>Bid price (₹)<input name="bidPrice" type="text" inputmode="decimal" maxlength="15" value="%8$s"></label>
             <label>Bid shares<input name="bidShares" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="%9$s" required></label>
@@ -53,9 +56,10 @@
         </form>
       </section>
       <section class="panel" aria-labelledby="sample-ticket-heading">
-        <div class="panel-heading"><h2 id="sample-ticket-heading">Order ticket</h2><span class="symbol">ABC</span></div>
+        <div class="panel-heading"><h2 id="sample-ticket-heading">Order ticket</h2><span class="symbol">%27$s</span></div>
         <form action="/sample-quotes/orders" method="post" class="ticket-form">
           <input type="hidden" name="token" value="%7$s">
+          <input type="hidden" name="symbol" value="%27$s">
           <fieldset class="segments">
             <legend>Side</legend>
             <label><input type="radio" name="side" value="BUY"%12$s><span>Buy</span></label>

@@ -65,9 +65,13 @@ mvn compile exec:java '-Dexec.mainClass=com.exchavion.paper.PaperDashboard' '-De
 ```
 
 Open [NSE & BSE Market Data](http://127.0.0.1:8083/market). Search by company
-or ticker and select the exchange listing. The chart uses Upstox historical
-and intraday candles, and live quotes arrive via its WebSocket. The dashboard
-shows exchange status and the last trade time in IST. When finished, stop
+or ticker, or browse the stock list by exchange. The list shows a snapshot
+of the last traded price for each visible page. Select a listing to open
+its chart and stream its quote. The chart uses Upstox historical and intraday
+candles. If Upstox's daily snapshot shows a newer session, the dashboard can
+fill a missing daily candle from that snapshot or supplement missing intraday
+sessions with labeled Yahoo Finance candles for the same exchange listing.
+The dashboard shows exchange status and the last trade time in IST. When finished, stop
 the server and clear the token with `Remove-Item Env:UPSTOX_ANALYTICS_TOKEN`.
 
 Upstox data is for [private use](https://upstox.com/developer/api-documentation/api-usage-policy/).
@@ -171,12 +175,18 @@ open after the same fill. A later ask of **₹99 for 4 shares** fills that
 remainder at **₹99**.
 
 Start the dashboard and open **Sample quotes** in the top navigation. The
-session starts with ₹25,000 of virtual cash, 20 ABC shares, and an ask of
-₹100 for 6 shares. To try both examples, publish the initial quote again
+session starts with ₹25,000 of shared virtual cash, 20 ABC shares, and 10 XYZ
+shares. Switch stocks to see their quotes, positions, orders, and fills.
+ABC starts with an ask of ₹100 for 6 shares. To try both examples, publish the initial quote again
 after the market order. After placing the limit order, publish a bid of
 ₹98 and an ask of ₹99 for 4 shares. Check **Open orders** and **Trade
 history** as the limit remainder fills. This session has its own balances
 and fills and needs no market-data credentials.
+
+To test shared cash, place an ABC buy limit for 250 shares at ₹99. With the
+initial quotes and balance, that leaves ₹250 available. On XYZ, a market
+buy for 6 shares at the ₹50 ask requires ₹300. Cancel the ABC order to
+release the cash, then retry the XYZ buy.
 
 To try expiration, wait for **Stale** beside the current quote and submit
 a market order. The page should reject it. Submit a limit order at the ask
