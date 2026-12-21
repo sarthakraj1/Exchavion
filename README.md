@@ -29,6 +29,50 @@ Welcome to Exchavion!
 
 Maven writes generated files to `target/`, which Git ignores.
 
+## Open the paper-trading dashboard
+
+```sh
+mvn compile
+java -cp target/classes com.exchavion.paper.PaperDashboard
+```
+
+Open [127.0.0.1:8080](http://127.0.0.1:8080). Use the watchlist to switch the
+chart, order ticket, and order book between **ABC** and **XYZ**. The chart
+shows synthetic candles in three ranges. Point at a candle or use the arrow
+keys while the chart is focused to see its open, high, low, and close.
+
+**Positions** shows weighted-average cost, realized P&L from simulated
+sales, and unrealized P&L at the same demo quote shown on the chart.
+Opening positions have a predefined demo cost. Calculations exclude fees.
+
+For example, buy 15 ABC shares with a $101.50 limit to fill
+10 shares immediately and leave 5 open. Cancel the remaining order from
+**Open orders** to release its reserved cash.
+
+The dashboard starts with one demo account and seeded liquidity. It runs
+in memory, so restarting resets all balances, orders, and fills. To use a
+different port, pass it as an argument to `PaperDashboard`.
+
+### View live NSE and BSE market data locally
+
+Generate a read-only [Upstox Analytics Token](https://upstox.com/developer/api-documentation/analytics-token/)
+under **Developer Apps → Analytics**. From PowerShell, run the following from
+the project root. The first command prompts for the token without echoing it.
+
+```powershell
+$env:UPSTOX_ANALYTICS_TOKEN = Read-Host -MaskInput 'Upstox Analytics Token'
+mvn compile exec:java '-Dexec.mainClass=com.exchavion.paper.PaperDashboard' '-Dexec.args=8083'
+```
+
+Open [NSE & BSE Market Data](http://127.0.0.1:8083/market). Search by company
+or ticker and select the exchange listing. The chart uses Upstox historical
+and intraday candles, and live quotes arrive via its WebSocket. The dashboard
+shows exchange status and the last trade time in IST. When finished, stop
+the server and clear the token with `Remove-Item Env:UPSTOX_ANALYTICS_TOKEN`.
+
+Upstox data is for [private use](https://upstox.com/developer/api-documentation/api-usage-policy/).
+The paper order ticket still uses the simulated ABC and XYZ order books.
+
 ## Run tests
 
 ```sh
@@ -37,7 +81,8 @@ mvn test
 
 The JUnit tests cover order validation and lifecycle, price-time priority,
 submission and cancellation flows through the public API, and updates to
-virtual cash and positions after a fill.
+virtual cash and positions after a fill, and checks for available cash and
+shares before order acceptance.
 
 ## Use the matching engine
 
@@ -47,7 +92,33 @@ trades in execution order. Use `cancel(orderId)` to cancel a resting order.
 See the [matching engine guide](docs/matching-engine.md) for a Java example
 and the order handling rules.
 
-## Settle paper trades
+## Submit paper orders
+
+Create a `PaperTrading` instance for one symbol or use
+`PaperTrading.forSymbols(Set.of("ABC", "XYZ"), openingAccounts)` for several.
+Each trader has one `PaperAccount` with shared cash and positions by symbol.
+Submit through `trading.submit(order)`
+to check resources, match the order, and settle any fills. Read the latest
+account snapshot with `trading.account(traderId)`. Use
+`trading.tradeHistory(traderId)` to read that trader's settled fills in
+settlement order. The history is in memory and each fill appears once per
+participating trader, including fills between two orders from the same trader.
+
+- A limit buy needs enough available cash for its limit price times the full
+  quantity. A market buy needs enough for all fills currently available up
+  to its requested quantity. Any unfilled market quantity is cancelled.
+- A sell needs enough available shares of its symbol for its full quantity.
+- Open buys reserve cash from the same balance across symbols. Open sells
+  reserve shares only for their symbol. Both reserve for the remaining
+  quantity.
+- Order IDs are unique within a symbol. Use `trading.cancel(symbol, orderId)`
+  to release the remaining reservation. The one-argument cancellation method
+  is available when the service has a single symbol.
+
+An order that fails the cash or share check raises `IllegalStateException`
+before entering the book. These checks and settlement run on one thread.
+
+### Settle fills directly
 
 Create a `PaperLedger` with an opening `PaperAccount` for each trader ID.
 For every fill returned by the matching engine, resolve its order IDs to
@@ -60,8 +131,7 @@ a settled fill returns `false`. A fill between orders from the same trader
 has zero effect on the account.
 
 Use the ledger from one thread with one matching engine per symbol for its
-lifetime. Settlement runs after matching. Order acceptance and reservation
-of cash and shares are separate from settlement.
+lifetime. Use `PaperTrading` when order acceptance and reservations are needed.
 
 ## Roadmap
 

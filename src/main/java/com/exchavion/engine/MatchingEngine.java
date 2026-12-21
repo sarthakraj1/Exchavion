@@ -28,12 +28,8 @@ public final class MatchingEngine {
      * The engine owns the submitted order's lifecycle from this point on.
      */
     public List<Trade> submit(Order incoming) {
-        if (!symbol.equals(incoming.getSymbol()) || incoming.getStatus() != OrderStatus.NEW) {
-            throw new IllegalArgumentException("Expected a new order for " + symbol);
-        }
-        if (!acceptedIds.add(incoming.getOrderId())) {
-            throw new IllegalArgumentException("Duplicate order ID: " + incoming.getOrderId());
-        }
+        validateNewOrder(incoming);
+        acceptedIds.add(incoming.getOrderId());
 
         List<Trade> trades = new ArrayList<>();
         while (incoming.isOpen()) {
@@ -51,6 +47,34 @@ public final class MatchingEngine {
         return List.copyOf(trades);
     }
 
+    /** Preview fills for a new order against the current book without accepting it. */
+    public List<Trade> preview(Order incoming) {
+        validateNewOrder(incoming);
+        List<Trade> trades = new ArrayList<>();
+        long remaining = incoming.getRemainingQuantity();
+        for (Order resting : book.oppositeOrdersInPriority(incoming)) {
+            if (!LimitOrderMatcher.canMatch(incoming, resting)) {
+                break;
+            }
+            Trade trade = execution(incoming, resting, remaining);
+            trades.add(trade);
+            remaining -= trade.quantity();
+            if (remaining == 0) {
+                break;
+            }
+        }
+        return List.copyOf(trades);
+    }
+
+    private void validateNewOrder(Order incoming) {
+        if (!symbol.equals(incoming.getSymbol()) || incoming.getStatus() != OrderStatus.NEW) {
+            throw new IllegalArgumentException("Expected a new order for " + symbol);
+        }
+        if (acceptedIds.contains(incoming.getOrderId())) {
+            throw new IllegalArgumentException("Duplicate order ID: " + incoming.getOrderId());
+        }
+    }
+
     /** Cancel an open resting order, returning false when none has that ID. */
     public boolean cancel(String orderId) {
         return book.cancel(orderId);
@@ -64,14 +88,17 @@ public final class MatchingEngine {
         }
 
         Order resting = match.get();
-        long quantity = Math.min(incoming.getRemainingQuantity(), resting.getRemainingQuantity());
+        Trade trade = execution(incoming, resting, incoming.getRemainingQuantity());
+        incoming.fill(trade.quantity());
+        resting.fill(trade.quantity());
+        return Optional.of(trade);
+    }
+
+    private static Trade execution(Order incoming, Order resting, long incomingQuantity) {
+        long quantity = Math.min(incomingQuantity, resting.getRemainingQuantity());
         Order buy = incoming.getSide() == OrderSide.BUY ? incoming : resting;
         Order sell = incoming.getSide() == OrderSide.SELL ? incoming : resting;
-        Trade trade = new Trade(incoming.getSymbol(), buy.getOrderId(), sell.getOrderId(),
+        return new Trade(incoming.getSymbol(), buy.getOrderId(), sell.getOrderId(),
                 resting.getPrice(), quantity);
-
-        incoming.fill(quantity);
-        resting.fill(quantity);
-        return Optional.of(trade);
     }
 }

@@ -6,20 +6,29 @@ import com.exchavion.model.PaperAccount;
 import com.exchavion.model.Trade;
 
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Settles fills against virtual accounts on one thread, using one matching
  * engine's order IDs per symbol for the life of the ledger.
  */
 public final class PaperLedger {
+    public record TraderFill(Trade trade, Set<OrderSide> sides) {
+        public TraderFill {
+            sides = Set.copyOf(sides);
+        }
+    }
+
     // Each match completes at least one order, so a pair can only trade once.
     private record ExecutionKey(String symbol, String buyOrderId, String sellOrderId) {}
+    private record Settlement(Trade trade, String buyerId, String sellerId) {}
 
     private final Map<String, PaperAccount> accounts;
-    private final Set<ExecutionKey> settled = new HashSet<>();
+    private final Map<ExecutionKey, Settlement> settled = new LinkedHashMap<>();
 
     public PaperLedger(Map<String, PaperAccount> openingAccounts) {
         accounts = new HashMap<>(Map.copyOf(openingAccounts));
@@ -38,6 +47,29 @@ public final class PaperLedger {
         return account;
     }
 
+    /** Returns an immutable snapshot of a trader's fills in settlement order. */
+    public List<Trade> tradeHistory(String traderId) {
+        return settlementsFor(traderId).map(Settlement::trade).toList();
+    }
+
+    public List<TraderFill> fills(String traderId) {
+        return settlementsFor(traderId).map(fill -> {
+            Set<OrderSide> sides;
+            if (traderId.equals(fill.buyerId()) && traderId.equals(fill.sellerId())) {
+                sides = Set.of(OrderSide.BUY, OrderSide.SELL);
+            } else {
+                sides = Set.of(traderId.equals(fill.buyerId()) ? OrderSide.BUY : OrderSide.SELL);
+            }
+            return new TraderFill(fill.trade(), sides);
+        }).toList();
+    }
+
+    private Stream<Settlement> settlementsFor(String traderId) {
+        account(traderId);
+        return settled.values().stream()
+                .filter(fill -> traderId.equals(fill.buyerId()) || traderId.equals(fill.sellerId()));
+    }
+
     /**
      * Settles an engine fill using its original orders. Returns true on first
      * settlement and false when the execution has already been settled.
@@ -52,7 +84,7 @@ public final class PaperLedger {
         PaperAccount buyer = account(buyerId);
         PaperAccount seller = account(sellerId);
         var execution = new ExecutionKey(trade.symbol(), trade.buyOrderId(), trade.sellOrderId());
-        if (settled.contains(execution)) {
+        if (settled.containsKey(execution)) {
             return false;
         }
 
@@ -62,7 +94,7 @@ public final class PaperLedger {
             accounts.put(buyerId, buyerAfter);
             accounts.put(sellerId, sellerAfter);
         }
-        settled.add(execution);
+        settled.put(execution, new Settlement(trade, buyerId, sellerId));
         return true;
     }
 

@@ -6,6 +6,7 @@ import com.exchavion.model.OrderType;
 
 import java.math.BigDecimal;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.stream.Stream;
@@ -52,7 +53,7 @@ final class OrderBook {
     }
 
     Optional<Order> bestMatch(Order incoming) {
-        var opposite = incoming.getSide() == OrderSide.BUY ? asks : bids;
+        var opposite = oppositeSide(incoming);
         // Partial fills retain priority. Only closed orders leave the queue.
         while (!opposite.isEmpty() && !opposite.peek().order().isOpen()) {
             opposite.remove();
@@ -60,5 +61,18 @@ final class OrderBook {
         return Optional.ofNullable(opposite.peek())
                 .map(Entry::order)
                 .filter(order -> LimitOrderMatcher.canMatch(incoming, order));
+    }
+
+    List<Order> oppositeOrdersInPriority(Order incoming) {
+        var opposite = oppositeSide(incoming);
+        return opposite.stream()
+                .filter(entry -> entry.order().isOpen())
+                .sorted(opposite.comparator())
+                .map(Entry::order)
+                .toList();
+    }
+
+    private PriorityQueue<Entry> oppositeSide(Order incoming) {
+        return incoming.getSide() == OrderSide.BUY ? asks : bids;
     }
 }

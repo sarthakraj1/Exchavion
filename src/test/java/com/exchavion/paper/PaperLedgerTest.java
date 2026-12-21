@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 import static com.exchavion.model.OrderSide.BUY;
@@ -30,8 +31,14 @@ class PaperLedgerTest {
         var fills = engine.submit(buy);
 
         assertTrue(ledger.settle(fills.getFirst(), buy, firstSell));
+        var firstHistory = ledger.tradeHistory("buyer");
         assertTrue(ledger.settle(fills.getLast(), buy, secondSell));
         assertFalse(ledger.settle(fills.getFirst(), buy, firstSell));
+        assertEquals(fills, ledger.tradeHistory("buyer"));
+        assertEquals(fills, ledger.tradeHistory("seller"));
+        assertEquals(List.of(fills.getFirst()), firstHistory);
+        assertThrows(UnsupportedOperationException.class, firstHistory::clear);
+        assertThrows(IllegalArgumentException.class, () -> ledger.tradeHistory("unknown"));
         assertEquals(account("7.00", 5), ledger.account("buyer"));
         assertEquals(account("13.00", 0), ledger.account("seller"));
     }
@@ -48,13 +55,19 @@ class PaperLedgerTest {
         Trade fill = execute(engine, buy, sell);
 
         assertThrows(IllegalStateException.class, () -> ledger.settle(fill, buy, sell));
+        assertTrue(ledger.tradeHistory("buyer").isEmpty());
+        assertTrue(ledger.tradeHistory("seller").isEmpty());
         assertEquals(account("10.00", 0), ledger.account("buyer"));
         assertEquals(account("4.00", 0), ledger.account("seller"));
 
         Order replenish = order("B2", "seller", BUY, "2.00", 2);
         Order supply = order("S2", "supplier", SELL, "2.00", 2);
-        assertTrue(ledger.settle(execute(engine, replenish, supply), replenish, supply));
+        Trade replenishment = execute(engine, replenish, supply);
+        assertTrue(ledger.settle(replenishment, replenish, supply));
         assertTrue(ledger.settle(fill, buy, sell));
+        assertEquals(List.of(fill), ledger.tradeHistory("buyer"));
+        assertEquals(List.of(replenishment, fill), ledger.tradeHistory("seller"));
+        assertEquals(List.of(replenishment), ledger.tradeHistory("supplier"));
         assertEquals(account("6.00", 2), ledger.account("buyer"));
         assertEquals(account("4.00", 0), ledger.account("seller"));
     }
@@ -82,6 +95,7 @@ class PaperLedgerTest {
 
         assertTrue(ledger.settle(fill, buy, sell));
         assertFalse(ledger.settle(fill, buy, sell));
+        assertEquals(List.of(fill), ledger.tradeHistory("trader"));
         assertEquals(account("1.00", 1), ledger.account("trader"));
     }
 

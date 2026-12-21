@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NSE &amp; BSE Market Data · Exchavion</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/price-chart.js" defer></script>
+  <script src="/market.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell brand-row">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">E</span> Exchavion</div>
+      <nav class="market-nav" aria-label="Dashboard mode">
+        <a href="/">Paper trading</a>
+        <a href="/market" aria-current="page">NSE &amp; BSE</a>
+      </nav>
+    </div>
+  </header>
+  <main class="shell" data-market-configured="{{configured}}">
+    <div class="page-heading"><h1>NSE &amp; BSE Market Data</h1></div>
+    <p class="notice" id="market-setup" hidden>Set the <code>UPSTOX_ANALYTICS_TOKEN</code> environment variable and restart Exchavion to load market data.</p>
+    <div class="live-grid">
+      <aside class="panel market-search">
+        <div class="panel-heading"><h2>Find a stock</h2></div>
+        <form class="market-search-form" id="instrument-search">
+          <label for="stock-query">Company or ticker</label>
+          <div>
+            <input id="stock-query" name="q" type="search" maxlength="50" value="RELIANCE" required>
+            <button type="submit">Search</button>
+          </div>
+        </form>
+        <p id="market-search-message" role="status"></p>
+        <ul id="instrument-results" aria-label="Stock results"></ul>
+      </aside>
+      <section class="panel chart-panel" aria-labelledby="live-chart-heading">
+        <div class="chart-header">
+          <div class="chart-quote">
+            <h2 id="live-chart-heading">Select a stock</h2>
+            <span id="chart-price"></span><span id="chart-change"></span>
+          </div>
+          <div class="chart-ranges" role="group" aria-label="Chart range">
+            <button type="button" data-range="1D" aria-pressed="true">1D</button>
+            <button type="button" data-range="1W" aria-pressed="false">1W</button>
+            <button type="button" data-range="1M" aria-pressed="false">1M</button>
+          </div>
+        </div>
+        <p class="chart-source" id="market-status">Upstox · No stock selected</p>
+        <p class="chart-source" id="chart-status" role="status"></p>
+        <div class="chart-detail" id="chart-detail"></div>
+        <canvas id="price-chart" tabindex="0" role="img" aria-label="Market candlestick chart"
+                aria-describedby="chart-help chart-detail"></canvas>
+        <p class="visually-hidden" id="chart-help">Use the left and right arrow keys to inspect candles.</p>
+      </section>
+    </div>
+    <footer>Upstox market data for private use. Paper orders currently use the simulated order book.</footer>
+    <noscript><p>Enable JavaScript to search stocks and see market charts.</p></noscript>
+  </main>
+</body>
+</html>
