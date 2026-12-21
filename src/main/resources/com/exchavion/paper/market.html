@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NSE &amp; BSE Market Data · Exchavion</title>
+  <title>{{marketTitle}} · Exchavion</title>
   <link rel="stylesheet" href="/dashboard.css">
   <script src="/price-chart.js" defer></script>
   <script src="/market.js" defer></script>
@@ -15,20 +15,20 @@
       <nav class="market-nav" aria-label="Dashboard mode">
         <a href="/">Paper trading</a>
         <a href="/sample-quotes">Sample quotes</a>
-        <a href="/market" aria-current="page">NSE &amp; BSE</a>
+        <a href="/market" aria-current="page">Market data</a>
       </nav>
     </div>
   </header>
-  <main class="shell" data-market-configured="{{configured}}">
-    <div class="page-heading"><h1>NSE &amp; BSE Market Data</h1></div>
-    <p class="notice" id="market-setup" hidden>Set the <code>UPSTOX_ANALYTICS_TOKEN</code> environment variable and restart Exchavion to load market data.</p>
+  <main class="shell" data-market-mode="{{mode}}">
+    <div class="page-heading"><h1>{{marketTitle}}</h1></div>
+    <p class="notice" id="market-setup" hidden>Market data is unavailable.</p>
     <div class="live-grid">
       <aside class="panel market-search">
         <div class="panel-heading"><h2>Find a stock</h2></div>
         <form class="market-search-form" id="instrument-search">
           <label for="stock-query">Company or ticker</label>
           <div>
-            <input id="stock-query" name="q" type="search" maxlength="50" value="RELIANCE" required>
+            <input id="stock-query" name="q" type="search" maxlength="50" value="Reliance Industries" required>
             <button type="submit">Search</button>
           </div>
         </form>
@@ -47,7 +47,7 @@
             <button type="button" data-range="1M" aria-pressed="false">1M</button>
           </div>
         </div>
-        <p class="chart-source" id="market-status">Upstox · No stock selected</p>
+        <p class="chart-source" id="market-status">No stock selected</p>
         <p class="chart-source" id="chart-status" role="status"></p>
         <div class="chart-detail" id="chart-detail"></div>
         <canvas id="price-chart" tabindex="0" role="img" aria-label="Market candlestick chart"
@@ -55,7 +55,7 @@
         <p class="visually-hidden" id="chart-help">Use the left and right arrow keys to inspect candles.</p>
       </section>
     </div>
-    <footer>Upstox market data for private use. Paper orders currently use the simulated order book.</footer>
+    <footer>Market data for private use. Paper orders use the simulated order book.</footer>
     <noscript><p>Enable JavaScript to search stocks and see market charts.</p></noscript>
   </main>
 </body>

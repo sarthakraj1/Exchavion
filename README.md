@@ -5,8 +5,9 @@ and how trading strategies perform with virtual money.
 
 The basic matching engine simulates limit and market orders, partial fills,
 and cancellation. The console application prints a setup greeting.
-The paper-trading model tracks virtual cash and share positions. Market data
-integration is planned. Exchavion does not place real trades.
+The paper-trading model tracks virtual cash and share positions. The local
+dashboard supports market data for personal charting. Exchavion does not
+place real trades.
 
 ## Run locally
 
@@ -32,8 +33,7 @@ Maven writes generated files to `target/`, which Git ignores.
 ## Open the paper-trading dashboard
 
 ```sh
-mvn compile
-java -cp target/classes com.exchavion.paper.PaperDashboard
+mvn compile exec:java -Dexec.mainClass=com.exchavion.paper.PaperDashboard
 ```
 
 Open [127.0.0.1:8080](http://127.0.0.1:8080). Use the watchlist to switch the
@@ -72,6 +72,42 @@ the server and clear the token with `Remove-Item Env:UPSTOX_ANALYTICS_TOKEN`.
 
 Upstox data is for [private use](https://upstox.com/developer/api-documentation/api-usage-policy/).
 The paper order ticket still uses the simulated ABC and XYZ order books.
+
+### Browse Yahoo Finance without an API token
+
+Start the dashboard without `UPSTOX_ANALYTICS_TOKEN` or `FINCRUX_API_KEY` and open
+[Market Data](http://127.0.0.1:8080/market). Search NSE, BSE, and U.S. stocks by
+company name or ticker, such as `NVDA`, `RELIANCE.NS`, or `RELIANCE.BO`. Select an
+exchange listing to view its last traded price and 1D, 1W, or 1M candlesticks.
+The page refreshes the selected quote and chart every minute. BSE quotes are
+typically delayed by 15 minutes. The displayed timestamp is the last trade
+reported by Yahoo. Indian listings use INR and IST. U.S. listings use USD
+and U.S. Eastern Time.
+
+Yahoo Finance uses public, undocumented endpoints which may rate-limit or
+change. Place simulated orders in **Sample quotes** using the sample feed.
+With a configured Upstox token, the market page uses Upstox.
+
+### Optional Fincrux historical charts
+
+On the [Fincrux Hobby plan](https://fincrux.org/pricing), generate a key under
+**Dashboard → API Keys**. Enter it in PowerShell 7 from the project root.
+
+```powershell
+$env:FINCRUX_API_KEY = Read-Host -MaskInput 'Fincrux API key'
+mvn compile exec:java '-Dexec.mainClass=com.exchavion.paper.PaperDashboard' '-Dexec.args=8083'
+```
+
+Open [NSE & BSE Market Data](http://127.0.0.1:8083/market) and search for a
+company or ticker. Fincrux supplies daily candles and the dated historical
+close. Exchavion does not assign those candles to a specific exchange when
+the provider does not identify one. The first search fetches and caches the
+company directory. Each new company needs one chart request. Switching
+between **1W** and **1M** reuses that history. Hobby allows five API requests
+per day, and the cache is held in memory.
+
+If both credentials are set, the dashboard uses Upstox. When you're done,
+stop the server and clear the Fincrux key with `Remove-Item Env:FINCRUX_API_KEY`.
 
 ## Run tests
 

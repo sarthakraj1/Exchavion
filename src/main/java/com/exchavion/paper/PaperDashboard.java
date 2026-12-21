@@ -49,11 +49,13 @@ public final class PaperDashboard {
     private final InstantSource sampleClock;
     private final Map<String, String> assets;
     private final UpstoxMarketData marketData;
+    private final FincruxMarketHistory marketHistory;
+    private final YahooMarketData yahooData;
     private long nextOrderId = 1;
     private long nextSampleOrderId = 1;
 
-    private PaperDashboard(UpstoxMarketData marketData, InstantSource sampleClock)
-            throws IOException {
+    private PaperDashboard(UpstoxMarketData marketData, FincruxMarketHistory marketHistory, YahooMarketData yahooData,
+                           InstantSource sampleClock) throws IOException {
         template = resource("dashboard.html");
         marketPage = resource("market.html");
         this.sampleClock = sampleClock;
@@ -70,6 +72,8 @@ public final class PaperDashboard {
                 "/market.js", resource("market.js"),
                 "/sample-quotes.js", resource("sample-quotes.js"));
         this.marketData = marketData;
+        this.marketHistory = marketHistory;
+        this.yahooData = yahooData;
         seed("ABC", "101.25", "101.00", "100.75", "101.50", "101.75", "102.00");
         seed("XYZ", "48.25", "48.00", "47.75", "48.50", "48.75", "49.00");
     }
@@ -77,19 +81,32 @@ public final class PaperDashboard {
     public static void main(String[] args) throws IOException {
         int port = args.length == 0 ? 8080 : Integer.parseInt(args[0]);
         String analyticsToken = System.getenv("UPSTOX_ANALYTICS_TOKEN");
+        String fincruxKey = System.getenv("FINCRUX_API_KEY");
         UpstoxMarketData live = analyticsToken == null || analyticsToken.isBlank()
                 ? null : new UpstoxMarketData(analyticsToken.strip());
-        HttpServer server = start(port, live, InstantSource.system());
+        FincruxMarketHistory history = live != null || fincruxKey == null || fincruxKey.isBlank()
+                ? null : new FincruxMarketHistory(fincruxKey.strip());
+        YahooMarketData yahoo = live == null && history == null ? new YahooMarketData() : null;
+        HttpServer server = start(port, live, history, yahoo, InstantSource.system());
         System.out.println("Exchavion Paper Trading is open at http://127.0.0.1:" + server.getAddress().getPort());
     }
 
     static HttpServer start(int port) throws IOException {
-        return start(port, null, InstantSource.system());
+        return start(port, null, null);
     }
 
-    static HttpServer start(int port, UpstoxMarketData live, InstantSource sampleClock)
+    static HttpServer start(int port, UpstoxMarketData live, FincruxMarketHistory history) throws IOException {
+        return start(port, live, history, InstantSource.system());
+    }
+
+    static HttpServer start(int port, UpstoxMarketData live, FincruxMarketHistory history, InstantSource sampleClock)
             throws IOException {
-        PaperDashboard dashboard = new PaperDashboard(live, sampleClock);
+        return start(port, live, history, null, sampleClock);
+    }
+
+    static HttpServer start(int port, UpstoxMarketData live, FincruxMarketHistory history, YahooMarketData yahoo,
+                            InstantSource sampleClock) throws IOException {
+        PaperDashboard dashboard = new PaperDashboard(live, history, yahoo, sampleClock);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         // The JDK's default executor handles the demo ledger on one thread.
         server.createContext("/", dashboard::handle);
@@ -140,7 +157,11 @@ public final class PaperDashboard {
                 }
                 case "/market" -> {
                     if (method.equals("GET")) {
-                        send(exchange, 200, "text/html", marketPage.replace("{{configured}}", Boolean.toString(marketData != null)));
+                        String mode = marketData != null ? "upstox" : marketHistory != null ? "fincrux"
+                                : yahooData != null ? "yahoo" : "unconfigured";
+                        String title = mode.equals("yahoo") ? "NSE, BSE &amp; U.S. Market Data" : "NSE &amp; BSE Market Data";
+                        send(exchange, 200, "text/html", marketPage.replace("{{mode}}", mode)
+                                .replace("{{marketTitle}}", title));
                     } else {
                         methodNotAllowed(exchange, "GET");
                     }
@@ -171,17 +192,25 @@ public final class PaperDashboard {
             methodNotAllowed(exchange, "GET");
             return;
         }
-        if (marketData == null) {
-            sendJson(exchange, 503, Map.of("error", "Set UPSTOX_ANALYTICS_TOKEN and restart the dashboard."));
+        if (marketData == null && marketHistory == null && yahooData == null) {
+            sendJson(exchange, 503, Map.of("error", "Market data is unavailable."));
+            return;
+        }
+        if (marketHistory != null && path.equals("/market/quote")) {
+            sendJson(exchange, 404, Map.of("error", "Fincrux mode provides historical candles."));
             return;
         }
         try {
             Map<String, String> query = fields(exchange.getRequestURI().getRawQuery());
             String key = query.getOrDefault("key", "");
+            String term = query.getOrDefault("q", "");
+            String range = query.getOrDefault("range", "1D");
             Object response = switch (path) {
-                case "/market/instruments" -> marketData.search(query.getOrDefault("q", ""));
-                case "/market/chart" -> marketData.chart(key, query.getOrDefault("range", "1D"));
-                case "/market/quote" -> marketData.quote(key);
+                case "/market/instruments" -> marketData != null ? marketData.search(term)
+                        : marketHistory != null ? marketHistory.search(term) : yahooData.search(term);
+                case "/market/chart" -> marketData != null ? marketData.chart(key, range)
+                        : marketHistory != null ? marketHistory.chart(key) : yahooData.chart(key, range);
+                case "/market/quote" -> marketData != null ? marketData.quote(key) : yahooData.chart(key, "1D").quote();
                 default -> throw new IllegalArgumentException("Unknown market data request");
             };
             sendJson(exchange, 200, response);
@@ -189,11 +218,11 @@ public final class PaperDashboard {
             sendJson(exchange, 400, Map.of("error", "Invalid market data request. Select a listed instrument and chart range."));
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            sendJson(exchange, 503, Map.of("error", "Upstox request interrupted."));
+            sendJson(exchange, 503, Map.of("error", "Market data request interrupted."));
         } catch (IOException ex) {
-            sendJson(exchange, 502, Map.of("error", ex.getMessage() == null ? "Upstox data unavailable." : ex.getMessage()));
+            sendJson(exchange, 502, Map.of("error", ex.getMessage() == null ? "Market data unavailable." : ex.getMessage()));
         } catch (RuntimeException ex) {
-            sendJson(exchange, 502, Map.of("error", "Upstox returned an unreadable market data response."));
+            sendJson(exchange, 502, Map.of("error", "The provider returned an unreadable market data response."));
         }
     }
 

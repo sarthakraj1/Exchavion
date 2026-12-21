@@ -36,7 +36,7 @@ class PaperDashboardTest {
             assertTrue(initial.body().contains("data-chart-symbol=\"ABC\""));
             var marketPage = get(client, base + "/market");
             assertEquals(200, marketPage.statusCode());
-            assertTrue(marketPage.body().contains("data-market-configured=\"false\""));
+            assertTrue(marketPage.body().contains("data-market-mode=\"unconfigured\""));
             assertEquals(503, get(client, base + "/market/quote").statusCode());
             String token = token(initial.body());
 
@@ -133,7 +133,7 @@ class PaperDashboardTest {
     @Test
     void expiredSampleQuoteBlocksFillsUntilTheUserPublishesAFreshQuote() throws Exception {
         var now = new AtomicReference<>(Instant.EPOCH);
-        var server = PaperDashboard.start(0, null, now::get);
+        var server = PaperDashboard.start(0, null, null, now::get);
         try (var client = HttpClient.newHttpClient()) {
             String base = "http://127.0.0.1:" + server.getAddress().getPort();
             String path = base + "/sample-quotes";
@@ -173,7 +173,7 @@ class PaperDashboardTest {
     void sampleDashboardPausesFillsImmediatelyAndRequiresANewQuoteAfterRecovery(
             String pause, String resume, String pausedStatus) throws Exception {
         var now = new AtomicReference<>(Instant.EPOCH);
-        var server = PaperDashboard.start(0, null, now::get);
+        var server = PaperDashboard.start(0, null, null, now::get);
         try (var client = HttpClient.newHttpClient()) {
             String base = "http://127.0.0.1:" + server.getAddress().getPort();
             String path = base + "/sample-quotes";

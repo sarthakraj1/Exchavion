@@ -4,15 +4,8 @@ class PriceChart {
     constructor(canvas, detail, currency, zone) {
         this.canvas = canvas;
         this.detail = detail;
-        this.currency = currency;
         this.context = canvas.getContext("2d");
-        this.time = new Intl.DateTimeFormat("en-GB", {
-            hour: "2-digit", minute: "2-digit", timeZone: zone
-        });
-        this.date = new Intl.DateTimeFormat("en-US", {
-            month: "short", day: "numeric", timeZone: zone
-        });
-        this.formatters = { time: this.time, date: this.date };
+        this.setFormatting(currency, zone);
         this.bars = [];
         this.axis = "time";
         this.active = null;
@@ -31,6 +24,16 @@ class PriceChart {
             this.select(Math.max(0, Math.min(this.bars.length - 1, index + step)));
         });
         new ResizeObserver(() => this.draw()).observe(canvas);
+    }
+
+    setFormatting(currency, zone) {
+        this.currency = currency;
+        this.time = new Intl.DateTimeFormat("en-GB", {
+            hour: "2-digit", minute: "2-digit", timeZone: zone
+        });
+        this.date = new Intl.DateTimeFormat("en-US", {
+            month: "short", day: "numeric", timeZone: zone
+        });
     }
 
     setSeries(bars, axis, reset = true) {
@@ -102,7 +105,7 @@ class PriceChart {
         let previousLabelEnd = left;
         let previousLabel;
         const interval = Math.ceil(bars.length / 5);
-        const labels = this.formatters[this.axis === "time" ? "time" : "date"];
+        const labels = this.axis === "time" ? this.time : this.date;
         for (let i = 0; i < bars.length; i += interval) {
             const position = x(i);
             const label = labels.format(bars[i].timestamp);
