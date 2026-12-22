@@ -263,17 +263,19 @@ class PaperDashboardTest {
         }
     }
 
-    @Test
-    void marketPaperTicketWaitsForLiveDepthAndFillsOnlyInTheSimulator() throws Exception {
-        String key = "NSE_EQ|INE002A01018";
+    @ParameterizedTest
+    @CsvSource({"NSE", "BSE"})
+    void marketPaperTicketWaitsForLiveDepthAndFillsOnlyInTheSimulator(String listingExchange) throws Exception {
+        String segment = listingExchange + "_EQ";
+        String key = segment + "|INE002A01018";
         var time = new AtomicReference<>(Instant.parse("2026-12-22T04:00:00Z"));
         var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         upstream.createContext("/v2/instruments/search", exchange -> {
             try (exchange) {
                 byte[] result = """
-                        {"status":"success","data":[{"instrument_key":"NSE_EQ|INE002A01018",
-                        "segment":"NSE_EQ","exchange":"NSE","trading_symbol":"RELIANCE","name":"Reliance Industries"}]}
-                        """.getBytes(StandardCharsets.UTF_8);
+                        {"status":"success","data":[{"instrument_key":"%s",
+                        "segment":"%s","exchange":"%s","trading_symbol":"RELIANCE","name":"Reliance Industries"}]}
+                        """.formatted(key, segment, listingExchange).getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, result.length);
                 exchange.getResponseBody().write(result);
             }
@@ -303,7 +305,7 @@ class PaperDashboardTest {
                 assertEquals(200, get(client, quoteUrl).statusCode());
                 stream.received(socket, MarketDataFeedV3.FeedResponse.newBuilder()
                         .setMarketInfo(MarketDataFeedV3.MarketInfo.newBuilder()
-                                .putSegmentStatus("NSE_EQ", MarketDataFeedV3.MarketStatus.NORMAL_OPEN)).build().toByteArray());
+                                .putSegmentStatus(segment, MarketDataFeedV3.MarketStatus.NORMAL_OPEN)).build().toByteArray());
                 assertEquals(403, post(client, orderUrl, "token=invalid").statusCode());
                 String form = auth + "&symbol=" + encoded + "&side=BUY&quantity=2";
                 assertEquals(422, post(client, orderUrl, form + "&type=MARKET").statusCode());
@@ -322,9 +324,11 @@ class PaperDashboardTest {
                 stream.received(socket, frame.setType(MarketDataFeedV3.Type.live_feed).build().toByteArray());
                 var quote = JsonParser.parseString(get(client, quoteUrl).body()).getAsJsonObject();
                 assertEquals(98.5, quote.get("price").getAsDouble());
+                assertEquals(now, quote.get("lastTradeTime").getAsLong());
                 var paper = quote.getAsJsonObject("paper");
                 assertEquals(1, paper.get("shares").getAsInt());
                 assertEquals(99.0, paper.getAsJsonArray("fills").get(0).getAsJsonObject().get("price").getAsDouble());
+                assertEquals(1, paper.getAsJsonArray("orders").get(0).getAsJsonObject().get("remaining").getAsInt());
                 assertEquals(200, post(client, base + "/market/paper/cancel",
                         auth + "&symbol=" + encoded + "&id=U-1").statusCode());
                 assertTrue(get(client, base + "/sample-quotes").body().contains("No fills yet"));
